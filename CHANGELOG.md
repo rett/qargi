@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
+
+### Fixed
+- `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says.
+- An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes.
+- The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and its texts fit 80 columns.
+
+## [0.3.25] - 2026-12-31
+
 ### Upgrade notes
 - **Action for every project:** the definitions of Claude Code and Codex changed. Refresh members that show as `STALE` (`qargi agent refresh NAME --project P`), apply packs again (`qargi packs apply --target RUNTIME PROJECT`), check or attest extensions again (`qargi provider check`, `attest`), and prepare waiting Codex runs again.
 - **Action for every project with tasks:** qargi now runs the check of a task itself, in a sandbox, before the task can be merged. The machine needs `bubblewrap` and must let it work: see the row `task-check` of `qargi doctor PROJECT`. The check sees only the committed files, an empty home directory and no network. If yours needs more, such as a toolchain in your home directory, set `task_check.sandbox` before the first task, because a failure is final for that content (`docs/flow/task-check.md`, The sandbox).
@@ -68,9 +78,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The installer keeps or saves files you edited in a `--copy` install.
 - `install.sh --uninstall --user` removes the compiled Python files the installer wrote, and says what it keeps.
 - `qargi local clean` removes runs that hold read-only directories.
-- `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says.
-- An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes.
-- The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and its texts fit 80 columns.
 
 ### Security
 - A project's checks, push permissions and attribution rule can no longer be loosened by a plain `project set`, an import or a member.

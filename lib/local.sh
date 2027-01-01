@@ -1347,7 +1347,7 @@ gone_runs() {
     [ -z "$1" ] || [ "${d%/*}" = "$1" ] || continue
     case ${d##*/} in qargi.??????) ;; *) continue;; esac
     [ ! -e "$d" ] && [ ! -L "$d" ] || continue
-    reg_val c "$d" cleaned   # in this function's shell: a read that fails fails the caller's substitution, never leaves the run out
+    reg_row c "$d" cleaned   # in this function's shell: a read that fails fails the caller's substitution, never leaves the run out
     [ -z "$c" ] && printf '%s\n' "$d"
   done
   return 0
@@ -1426,13 +1426,13 @@ owned_declared() {
   return "${ODC[$k]}"
 }
 owned_bases() {
-  local d b closed cleaned
-  for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
-    cleaned=$(reg_get "$d" cleaned) && closed=$(reg_get "$d" closed) || return 3
-    [ -z "$cleaned$closed" ] || continue
-    b=$(reg_get "$d" base) || return 3; [ -z "$b" ] || printf '%s\n%s\n' --base "$b" || return 3
-  done
-  return 0
+  [ "${#LRUNS_ORDER[@]}" -gt 0 ] || return 0
+  # the fields as reg_get gives them: a string, without the line breaks at its end
+  ( set -o pipefail
+    for d in "${LRUNS_ORDER[@]}"; do printf '%s\n' "${LRUNS[$d]}"; done \
+      | jq -r 'def text($k): .[$k] | if type == "string" then sub("\n+\\z"; "") else "" end;
+          select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' 2>/dev/null ) \
+    || { echo "qargi: could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
 }
 
 # The answer runs.owned_refs of today, for a plain clean of a finished run (check_run sets LIVE_PJ, the run's project in the registry, and LIVE_NO, why this run may
@@ -2721,6 +2721,7 @@ WRAP
     else lc_ready "$RUN" || exit 3; fi
     if [ -n "$SAVED" ] && [ "$LC_SCHEMA" = true ]; then lc_saved_copy "$RUN" >/dev/null || exit 3; fi
     RCLASS=''
+    reg_preload
     if [ -z "${QARGI_VERIFY_REFS_ONLY:-}" ]; then RCLASS=$(run_class "$RUN") || exit 3; fi
     if [ "$LC_SCHEMA" != true ] && [ -n "$RCLASS" ]; then lc legacy-check "$RUN" >/dev/null || exit 3; fi
     if [ -n "$RCLASS" ] && [ -L "$SRC/out" ]; then

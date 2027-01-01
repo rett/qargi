@@ -1234,7 +1234,7 @@ def registry_lines(ctx):
     except OSError:
         return []
     rp = os.path.realpath(ctx.repo) if ctx.repo else ""
-    runs, order = {}, []
+    runs, order, real = {}, [], {}
     for ln in lines:
         try:
             r = json.loads(ln)
@@ -1243,8 +1243,11 @@ def registry_lines(ctx):
         if not isinstance(r, dict) or not isinstance(r.get("run"), str) or not r["run"]:
             continue
         repo = r.get("repo")
-        if rp and isinstance(repo, str) and repo and os.path.realpath(repo) != rp:
-            continue
+        if rp and isinstance(repo, str) and repo:
+            if repo not in real:
+                real[repo] = os.path.realpath(repo)
+            if real[repo] != rp:
+                continue
         if r["run"] not in runs:
             order.append(r["run"])
         runs[r["run"]] = r

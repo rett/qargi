@@ -204,6 +204,7 @@
 16 python3 tests/test_marshal_startup.py
 24 bash tests/test_tier_packet.sh
 169 bash tests/test_local_concurrency.sh
+25 bash tests/test_run_cost.sh
 30 bash tests/test_prompt.sh
 22 bash tests/test_check_record_conformance.sh C
 73 bash tests/test_json_plans.sh
