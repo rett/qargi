@@ -4,19 +4,14 @@
  "goal": "Small findings of the last reviews: installer, report check, cleanup of gone runs, registry reads in portions",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2027-01-01T09:29:31Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2027-01-01T19:24:12Z",
- "finished_at": null,
+ "finished_at": "2027-01-01T19:24:37Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 4,
- "updated_at": "2027-01-01T19:24:12Z",
+ "rev": 5,
+ "updated_at": "2027-01-01T19:24:37Z",
  "feature": "small-fixes-2",
  "project": "qargi"
 }
