@@ -398,7 +398,7 @@ def first_task(place):
     spec.loader.exec_module(member)
     t = Try(place)
     where = place.show(t.dir)
-    say("qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.")
+    say("qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.\nIt takes a minute or two.")
     say("Made in %s, with its own data directory: nothing is written to your ~/.qargi." % where)
     say("In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.\n")
     t.project(member.TASKS[TASK])

@@ -52,9 +52,11 @@ def fingerprint(args, repo, state):
     tool = Path(args[0]).resolve().parent.parent
     parts = [args[1:], [Path(a).read_bytes() for a in args[1:] if os.path.isfile(a)], os.getcwd(), env, listing(os.environ["HOME"]),
              listing(os.environ["QARGI_CONF"]), state_rest(state), [listing(d) for d in own],
-             [(p, os.lstat(p).st_mtime_ns, os.lstat(p).st_size) for p, *_ in listing(tool / "lib")] if tool != HERE.parent else str(tool)]
+             [listing(tool / d) for d in ("bin", "lib", "contract", "roles")] if tool != HERE.parent else str(tool)]
     parts += [git(repo, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"), git(repo, "rev-parse", "--absolute-git-dir", "HEAD"),
-              git(repo, "worktree", "list", "--porcelain"), git(repo, "status", "--porcelain"), git(repo, "config", "--list")]
+              git(repo, "worktree", "list", "--porcelain"), git(repo, "status", "--porcelain"), git(repo, "diff", "HEAD"), git(repo, "config", "--list")]
+    new = [os.path.join(os.fsencode(repo), n) for n in git(repo, "ls-files", "-oz", "--exclude-standard", "--full-name").split(b"\0") if n]
+    parts += [(p, Path(os.fsdecode(p)).read_bytes()) for p in new if os.path.isfile(p)]
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 

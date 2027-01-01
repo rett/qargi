@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The CI workflow, tests/durations.txt and the shellcheck steps of tests/suite.txt. Run: python3 tests/test_ci.py"""
 import hermetic  # first: scrubs the caller's environment
-import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
+import ast, glob, math, os, re, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
 from functools import cache
 
@@ -104,6 +104,14 @@ def shell_sections(source):
     return re.findall(r"^\s*if sec ([a-z0-9]+);", source, re.M)
 
 
+def other_section_calls(source):
+    """The lines that call the function sec in a form that shell_sections does not read, so that their section would run in no step."""
+    if "sec() " not in source:
+        return []
+    call = re.compile(r"(?:^|[;&|!({`]|\b(?:if|elif|then|else|do|while|until))\s*sec\s+\S")
+    return [x.strip() for x in source.splitlines() if not x.lstrip().startswith("#") and len(call.findall(x)) != len(shell_sections(x))]
+
+
 def split_problems(manifest, read):
     """Messages for test files run in parts: every class, declared part or section is named by exactly one step, and a step names nothing else."""
     alone, parts = set(), {}
@@ -129,6 +137,7 @@ def split_problems(manifest, read):
         else:
             m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
             sections = shell_sections(read(path))
+            problems += ["%s: a section is not asked for as `if sec NAME;`: %s" % (path, x[:80]) for x in other_section_calls(read(path))]
             if sections:   # comma lists: the only argument, or the second one, of the one part that has the sections
                 lists = [s[-1].split(",") for s in steps if len(s) == (2 if m else 1)]
                 held = sorted({s[0] for s in steps if m and len(s) == 2})
@@ -1084,8 +1093,43 @@ class Manifest(unittest.TestCase):
         self.assertEqual(check("bash tests/test_pl.sh y a"), ["tests/test_pl.sh: the section b is named by 0 steps, not exactly one",
                                                               "tests/test_pl.sh: the part x is named by 0 steps, not exactly one"])
         self.assertEqual(check("bash tests/test_pl.sh x a", "bash tests/test_pl.sh y b"), ["tests/test_pl.sh: sections are named for 2 parts, not one"])
+        for form in ("if sec 9 ; then :; fi", 'if sec "9"; then :; fi', "sec 9 && {", "if sec 9 && true; then :; fi", "elif sec 9; then", "  ! sec 9 || :", ":; if sec 9; then :; fi"):
+            with self.subTest(form=form):
+                files["tests/test_f.sh"] = "sec() { :; }\n# sec 8 is a comment\nfor sec in a; do :; done\nif sec 1; then :; fi\n%s\n" % form
+                self.assertEqual(check("bash tests/test_f.sh 1"), ["tests/test_f.sh: a section is not asked for as `if sec NAME;`: " + form.strip()])
         # a step with arguments repeats a selection of the file
         self.assertEqual(check("python3 tests/test_u.py", "python3 tests/test_u.py One", "bash tests/test_s.sh", "bash tests/test_s.sh a"), [])
+
+
+class PreparedRun(unittest.TestCase):
+    """The key that tests/prepared_run.py keeps a run under."""
+
+    def test_the_key_changes_with_every_file_that_prepare_reads(self):
+        sys.path.insert(0, os.path.join(ROOT, "tests"))
+        import prepared_run
+        with tempfile.TemporaryDirectory() as t:
+            repo, tool = os.path.join(t, "repo"), os.path.join(t, "tool")
+            for d in ("repo", "home", "conf", "state", "tool/bin", "tool/lib", "tool/contract", "tool/roles/build"):
+                os.makedirs(os.path.join(t, d))
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            files = [os.path.join(t, f) for f in ("repo/tracked", "repo/new", "tool/bin/qargi", "tool/lib/a.py", "tool/contract/base.md", "tool/roles/build/ROLE.md")]
+            for f in files:
+                with open(f, "w") as out:
+                    out.write("a\n")
+            subprocess.run(["git", "-C", repo, "add", "tracked"], check=True)
+            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.net", "commit", "-q", "-m", "one"], check=True)
+            with unittest.mock.patch.dict(os.environ, HOME=os.path.join(t, "home"), QARGI_CONF=os.path.join(t, "conf"), TMPDIR=t):
+                key = lambda: prepared_run.fingerprint([os.path.join(tool, "bin", "qargi"), "local", "prepare"], repo, os.path.join(t, "state"))
+                seen = [key()]
+                self.assertEqual(key(), seen[0])
+                for f in files:
+                    for text_ in ("b\n", "c\n"):           # the second one changes the content alone: git status prints the same
+                        st = os.stat(f)
+                        with open(f, "w") as out:
+                            out.write(text_)
+                        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+                        self.assertNotIn(key(), seen, f)
+                        seen.append(key())
 
 
 SC = "shellcheck -x -S warning "

@@ -870,6 +870,9 @@ def compiled(source, pyc):
         return False
 
 
+NOT_YET = "sha256:" + "0" * 64  # the digest of a file that the run is about to write: remove_compiled() then goes by its source alone
+
+
 def compiled_record(conf):
     """{path: digest}; a line that is not one of a .pyc file in a __pycache__ is passed over, so a broken record removes nothing else."""
     try:
@@ -884,12 +887,20 @@ def compile_tool(conf, tool, keep):
     """False when it could not be compiled. With KEEP only what this run writes is added to the record: what was there before is not the installer's."""
     have = compiled_record(conf)
     due = [p for p in would_compile(tool, tool) if p.endswith(".pyc") and p.isprintable() and (p in have or not os.path.lexists(p))]
+    path = os.path.join(records_dir(conf), ".compiled")
+    store = lambda rows: write_whole(path, "".join("%s\t%s\n" % (rows[p], p) for p in sorted(rows)))
+    if keep and due:  # before the first file, so that a run that is cut off leaves none that no uninstall knows
+        have = {**dict.fromkeys(due, NOT_YET), **have}
+        store(have)
     # in a python of its own: the tests keep the bytecode of any other out of the checkout
     done = subprocess.run(["python3", "-I", "-m", "compileall", "-q", os.path.join(tool, "lib")], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
-    wrote = {p: digest(p) for p in due if os.path.isfile(p) and compiled(source_of(p), p)} if keep else {}
-    if wrote:
+    if keep and (due or NOT_YET in have.values()):
+        wrote = {p: digest(p) for p in have if (p in due or have[p] == NOT_YET) and os.path.isfile(p) and compiled(source_of(p), p)}
         have = {p: d for p, d in {**have, **wrote}.items() if os.path.lexists(p)}
-        write_whole(os.path.join(records_dir(conf), ".compiled"), "".join("%s\t%s\n" % (have[p], p) for p in sorted(have)))
+        if have:
+            store(have)
+        else:
+            os.unlink(path)
     return done
 
 
@@ -1024,6 +1035,9 @@ def uninstall(conf, files, drop_record, say, kept):
     with before_any_change():
         found = [compare(m, tool) for m in ms]     # before the first change: the skills are compared with the tool copy
     base = save(kept, [p for f in found for p in blind(f)])
+    records, going = records_dir(conf), {os.path.basename(m.path) for m in ms}
+    if not any(n.endswith(".manifest") and n not in going for n in os.listdir(records)):
+        remove_compiled(conf)  # before the last manifest: without one, no later uninstall looks for them
     for m, f in zip(ms, found):
         created |= {p for k, p, _ in m.lines if k == "c"}
         remove(m, say, f, base)
@@ -1032,12 +1046,10 @@ def uninstall(conf, files, drop_record, say, kept):
     if drop_record and os.path.lexists(rec):
         os.unlink(rec)
         say("removed " + rec)
-    records = records_dir(conf)
     if os.path.isdir(records) and not any(n.endswith(".manifest") for n in os.listdir(records)):
         for n in os.listdir(records):
             if n.startswith(".") and n.endswith(".tmp"):
                 os.unlink(os.path.join(records, n))
-        remove_compiled(conf)
         try:
             os.rmdir(records)
             lock = os.path.join(conf, "install.lock")
@@ -1121,7 +1133,7 @@ def main(argv):
             listed = []
             apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)), listed.append)
             more = would_compile(o.here, o.tool)
-            if more and o.here == o.tool:
+            if o.here == o.tool and (more or NOT_YET in compiled_record(conf).values()):
                 more.append(os.path.join(records_dir(conf), ".compiled"))
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))

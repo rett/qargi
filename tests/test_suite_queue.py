@@ -1357,13 +1357,13 @@ class QuietLines(Base):
             os.environ.pop("QARGI_TEST_LOAD", None)
             spin = subprocess.Popen([sys.executable, "-c", "import time\nend = time.time() + 5\nwhile time.time() < end: pass", "an-argument-that-is-never-shown"])
             try:
-                names = Q.top_commands(sample=0.3)
+                with mock.patch.object(os, "listdir", return_value=[str(spin.pid)]):       # the kernel gives some threads of its own names over 15 bytes
+                    names = Q.top_commands(sample=0.3)
             finally:
                 spin.kill()
                 spin.wait()
-        self.assertLessEqual(len(names), 3)
-        # comm holds 15 bytes, and a name can hold a space; the kernel shows a worker of its own with a longer name
-        self.assertFalse([n for n in names if "an-argument" in n or (len(os.fsencode(n)) > 15 and not n.startswith("kworker/"))], names)
+        self.assertEqual(len(names), 1)
+        self.assertLessEqual(len(os.fsencode(names[0])), 15)  # comm holds 15 bytes
 
 
 if __name__ == "__main__":

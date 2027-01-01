@@ -5,7 +5,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 commas() { local out='' x; for x in "$@"; do out="${out:+$out, }$x"; done; printf '%s' "$out"; }
-sandbox() { python3 -I -B "$here/lib/sandbox_help.py"; }
+sandbox() { python3 -I -B "$here/lib/sandbox_help.py" "$@"; }
 scanner() { python3 -I -B "$here/lib/gitleaks.py" "$@"; }
 python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
 # prints the lines that install TOOL..., never runs them; the packages are words of the Makefile's bootstrap line, so there is one list
@@ -83,6 +83,9 @@ checks() {
   lacks=1
   echo "  missing  $(commas "${miss[@]}")"
   how_to_install "${miss[@]}"
+  [[ " ${miss[*]} " == *" bwrap "* ]] && python_ok && why=$(sandbox --ahead) && [ -n "$why" ] || return 0
+  echo "then the sandbox, which this system does not allow as it is, also once bwrap is there:"
+  printf '%s\n' "$why"
 }
 usage() {
   cat <<'EOF'

@@ -33,8 +33,8 @@ class Causes(unittest.TestCase):
         lines = S.block(*S.explain(why, bwrap, proc_sys=os.path.join(self.t, "sys"), root=self.t))
         text = "\n".join(lines)
         self.assertIsNone(INTERNAL.search(text.split("\n  more ")[0].replace(why, "").replace("AppArmor profile", "")), text)
-        self.assertLess(max(len(x) for x in lines[:-1] if x[11:13] != "  "), 110)
-        self.assertEqual(lines[-1], "  more     " + os.path.join(ROOT, S.PAGE))
+        self.assertLess(max(len(x) for x in lines[:-1] if x[11:13] != "  "), 80)
+        self.assertEqual(lines[-1], "  more     %s (When the sandbox cannot be set up)" % os.path.join(ROOT, S.PAGE.split("#")[0]))
         return " ".join(text.split()), lines
 
     def test_each_setting_is_named_with_its_command(self):
@@ -69,6 +69,24 @@ class Causes(unittest.TestCase):
         self.put("etc/os-release", ubuntu)
         self.put("run/.containerenv")
         self.general(self.said(DENIED)[0])
+
+    def test_what_will_stop_the_sandbox_is_known_before_bwrap_is_there(self):
+        ahead = lambda: S.ahead(os.path.join(self.t, "sys"), self.t)
+        self.assertEqual(ahead(), [])
+        self.put("sys/kernel/apparmor_restrict_unprivileged_userns", "1\n")
+        self.assertEqual(ahead(), [])                                       # no lines to type are known for this system
+        self.put("etc/os-release", 'VERSION_ID="24.04"\nID=ubuntu\n')
+        self.assertEqual(ahead(), [x for x in self.said(DENIED)[1] if x in ahead()])
+        self.assertEqual([x[13:] for x in ahead() if x[11:13] == "  "], [x[2:] for x in S.UBUNTU_24_04 if x.startswith("$ ")])
+        for there in (S.UBUNTU_RULE, ".dockerenv"):                         # done already, or a place where this is not all
+            self.put(there)
+            self.assertEqual(ahead(), [])
+            os.unlink(os.path.join(self.t, there))
+        os.unlink(os.path.join(self.t, "sys/kernel/apparmor_restrict_unprivileged_userns"))
+        self.put("sys/user/max_user_namespaces", "0\n")
+        self.assertTrue(any(x.endswith("    sudo sysctl -w user.max_user_namespaces=15000") for x in ahead()), ahead())
+        p = subprocess.run([sys.executable, "-I", "-B", S.__file__, "--ahead"], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
 
     def general(self, text):
         self.assertIn("a rule (an AppArmor profile) for /usr/bin/bwrap", text)

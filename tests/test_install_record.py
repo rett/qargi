@@ -594,6 +594,39 @@ class Edited(Base):
         self.assertEqual(sorted(os.listdir(cache)), [os.path.basename(at(n)) for n in "abd"])
         self.assertFalse(os.path.exists(os.path.join(R.records_dir(self.conf), ".compiled")))
 
+    def test_a_compile_or_an_uninstall_that_is_cut_off_leaves_no_compiled_file_for_good(self):
+        tool = os.path.join(self.t, "tool")
+        cache = os.path.join(tool, "lib", "__pycache__")
+        for n in "ab":
+            spit(os.path.join(tool, "lib", n + ".py"), "x = 1\n")
+        spit(os.path.join(cache, "mine.cpython-1.pyc"), "mine\n")
+        real = subprocess.run
+        self.install()
+
+        def cut(*args, **more):
+            real(*args, **more)
+            raise KeyboardInterrupt
+        with mock.patch.object(R.subprocess, "run", side_effect=cut), self.assertRaises(KeyboardInterrupt):
+            R.compile_tool(self.conf, tool, True)
+        self.assertEqual(len(os.listdir(cache)), 3)
+        first = R.compiled_record(self.conf)
+        self.assertEqual(set(first.values()), {R.NOT_YET})
+        self.assertTrue(R.compile_tool(self.conf, tool, True))              # the next install takes them for its own
+        self.assertEqual({p: R.digest(p) for p in first}, R.compiled_record(self.conf))
+        with mock.patch.object(R, "remove", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.uninstall()
+        self.assertEqual(os.listdir(cache), ["mine.cpython-1.pyc"])
+        self.uninstall()
+        self.assertFalse(os.path.lexists(self.rdir))
+
+    def test_a_compile_that_writes_nothing_leaves_no_record(self):
+        tool = os.path.join(self.t, "tool")
+        spit(os.path.join(tool, "lib", "a.py"), "x = 1\n")
+        os.makedirs(R.records_dir(self.conf))
+        with mock.patch.object(R.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            self.assertFalse(R.compile_tool(self.conf, tool, True))
+        self.assertEqual(os.listdir(R.records_dir(self.conf)), [])
+
     def test_a_broken_line_of_the_compiled_files_names_no_other_file(self):
         mine = os.path.join(self.t, "mine.txt")
         spit(mine, "mine\n")

@@ -179,7 +179,7 @@ class Finish:
         asked = [w for w, _, _ in self.rules()["lists"]["ask_paths"]]
         asks, said, hit = {}, [], []
         if S.own_repo(a.repo, base, a.head):
-            asks, said = S.asks_open(a.project, a.repo, a.branch, a.develop, a.head, a.member, self.signed())
+            asks, said = S.asks_open(self.here, a.repo, a.branch, a.develop, a.head, a.member, self.signed())
         for modes, p in rows:
             if ":160000" == modes[0] or "160000" == modes[1] or p == ".gitmodules":
                 hit.append("%s (a submodule)" % S.name(p))

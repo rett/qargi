@@ -188,6 +188,20 @@ _REG_FIELDS='. as $o | [keys_unsorted[] | select((($o[.] | type) == "string") an
 reg_load() { _reg_read || fail "could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed"; }
 # reg_preload: reg_load in the shell of a verb whose next readers each load in a $(...) of their own. A failure is silent: the next reg_load reads again and says it.
 reg_preload() { _reg_read || return 0; }
+# _readlinks VAR PATH...: VAR becomes the array of where each PATH resolves (readlink -m), in order. Asked in portions, since the arguments of one call have a size
+# limit. A PATH that cannot be placed has no element, so a caller compares the counts; the status is 1 when a readlink failed.
+_readlinks() {
+  local -n _rl=$1
+  local i rc=0
+  local -a out=()
+  _rl=(); shift
+  for ((i = 1; i <= $#; i += 5000)); do
+    mapfile -d '' -t out < <(readlink -mz -- "${@:i:5000}" 2>/dev/null)
+    wait $! || rc=1
+    _rl+=(${out[@]+"${out[@]}"})
+  done
+  return $rc
+}
 _reg_read() {
   local f=$DA_STATE/local-runs.jsonl r line rr i prog sig=''
   local -a PATHS=() ROWS=() RES=() LENS=()
@@ -220,8 +234,8 @@ _reg_read() {
   for i in "${!ROWS[@]}"; do
     r=${ROWS[i]%%$'\t'*}; LENS[i]=$((${#r} + 1)); PATHS[i]=${r//\\\\/\\}
   done
-  # one readlink for all the runs of the registry; a path it cannot place is passed over, as it was one by one
-  mapfile -d '' -t RES < <(readlink -mz -- "${PATHS[@]}" 2>/dev/null)
+  # a path that cannot be placed is passed over
+  _readlinks RES "${PATHS[@]}" || true
   if [ "${#RES[@]}" != "${#PATHS[@]}" ]; then
     RES=(); for i in "${!PATHS[@]}"; do RES[i]=$(readlink -m -- "${PATHS[i]}" 2>/dev/null) || RES[i]=''; done
   fi
@@ -549,7 +563,7 @@ _reg_line_run() {
   fi
   case ${regrun[regi]:-} in =*) _lr=${regrun[regi]#=};; *) _lr=$(_reg_run_of);; esac
 }
-# _reg_line_real VAR RUN: VAR is where RUN, the run _reg_line_run gave for this line, resolves (readlink -m), or empty. One readlink asks for all the lines the
+# _reg_line_real VAR RUN: VAR is where RUN, the run _reg_line_run gave for this line, resolves (readlink -m), or empty. All the lines are asked for at once the
 # first time; when it cannot place each of them, and for a line that was read by itself, readlink is asked for the one.
 _reg_line_real() {
   local -n _lp=$1
@@ -558,10 +572,7 @@ _reg_line_real() {
   if [ -z "$regreals" ]; then
     regreals=1
     for i in "${!regrun[@]}"; do case ${regrun[i]} in =*) ask+=("${regrun[i]#=}"); at+=("$i");; esac; done
-    if [ "${#ask[@]}" != 0 ]; then
-      mapfile -d '' -t res < <(readlink -mz -- "${ask[@]}" 2>/dev/null)
-      wait $! || res=()
-    fi
+    _readlinks res ${ask[@]+"${ask[@]}"} || res=()
     if [ "${#ask[@]}" = "${#res[@]}" ]; then
       for i in "${!at[@]}"; do [ "${res[i]%$'\n'}" != "${res[i]}" ] || regreal[${at[i]}]=${res[i]}; done   # a line break at the end: $(...) below drops it
     fi
@@ -1070,10 +1081,7 @@ member_call() {
   set -f
   # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
   tl=($tmps)
-  if [ "${#tl[@]}" != 0 ]; then
-    mapfile -d '' -t res < <(readlink -mz -- "${tl[@]}" 2>/dev/null)
-    wait $! || res=()
-  fi
+  _readlinks res ${tl[@]+"${tl[@]}"} || res=()
   if [ "${#tl[@]}" = "${#res[@]}" ]; then
     for t in ${res[@]+"${res[@]}"}; do
       while [ "${t%$'\n'}" != "$t" ]; do t=${t%$'\n'}; done   # as $(...) below

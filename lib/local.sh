@@ -1040,8 +1040,12 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
 # gone PATH...: 0 when no name of PATH is there any more. A removal is recorded, or the directory around it removed, on this answer and not on the status of rm
 # alone: another rm on PATH may answer 0 for what it left, and bash takes 0 for a child whose end it could not read.
 gone() { local p; for p; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done; }
-# A read-only directory is made writable first: rm cannot empty it.
-remove_tree() { find -P "$1" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null || true; rm -rf --one-file-system -- "$1" && gone "$1"; }
+# A read-only directory is made writable first: rm cannot empty it. open_dirs changes no directory of another filesystem and follows no link.
+remove_tree() {
+  [ -z "$(find -P "$1" -xdev -type d ! -perm -u=rwx -print -quit 2>/dev/null)" ] \
+    || python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); from attempts import open_dirs; open_dirs(None, os.path.abspath(sys.argv[2]))' "$QARGI_TOOL/lib" "$1" </dev/null || true
+  rm -rf --one-file-system -- "$1" && gone "$1"
+}
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
@@ -1289,7 +1293,7 @@ sys.exit(1)' "$1"
 # run without a lifecycle record: only a real directory (never a link) of this user whose real path is directly under the real runs/ of the state and that holds no mount
 # point (tree_has_mount: a bind mount of the same file system too), made writable first and removed on its own file system. A saved OUT may hold read-only directories
 # and files, which the copy keeps: only its directories are given write permission back (an unlink needs the write of the directory, never of the file, so a file the
-# copy shares with a hard link outside it keeps its mode); find -P -xdev follows no link and crosses no file system. Returns 1 for anything else, and when DIR is not
+# copy shares with a hard link outside it keeps its mode). Returns 1 for anything else, and when DIR is not
 # all removed.
 saved_stray_rm() {
   local d=$1 rp sr
@@ -1427,8 +1431,8 @@ owned_bases() {
   ( set -o pipefail
     for d in "${LRUNS_ORDER[@]}"; do printf '%s\n' "${LRUNS[$d]}"; done \
       | jq -r 'def text($k): .[$k] | if type == "string" then sub("\n+\\z"; "") else "" end;
-          select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' 2>/dev/null ) \
-    || { echo "qargi: could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
+          select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' ) 2>/dev/null \
+    || { echo "qargi: could not read the bases of the runs in the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
 }
 
 # The answer runs.owned_refs of today, for a plain clean of a finished run (check_run sets LIVE_PJ, the run's project in the registry, and LIVE_NO, why this run may
@@ -3016,7 +3020,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       done
       # the runs whose directory is gone: their record (and a saved copy whose work is applied and merged, or none) is dropped; a saved copy whose work
       # was never applied is kept and named, since it is the only place that work is left
-      reg_load   # child clean commands updated rows; do not revisit the runs just cleaned as gone legacy runs
+      REG_BULK=1 reg_load   # child clean commands updated rows; do not revisit the runs just cleaned as gone legacy runs
       gl=$(gone_runs "$scr") || fail "could not read the runs of $scr in the lead's registry: cleaned $done_n, kept $kept_n so far"
       while IFS= read -r d; do
         [ -n "$d" ] || continue
