@@ -1,4 +1,5 @@
 qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.
+It takes a minute or two.
 Made in ~/.cache/qargi-try/1, with its own data directory: nothing is written to your ~/.qargi.
 In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.
 

@@ -53,7 +53,7 @@ for p in "$PATH:" "bin:$PATH" "/proc/self/cwd:$PATH"; do
   out=$(PATH=$p "$DA" try 2>&1); rc=$?; nothing "a PATH that the gate refuses (${p//"$PATH"/...})" '^fail  path: the PATH entry .*the tree under test could supply the shell or a tool'
   grep -qF 'fix: start qargi try with a PATH without it' <<<"$out" || no "no remedy for the PATH: $out"
 done
-out=$(QARGI_BWRAP=$T/none "$DA" try 2>&1); rc=$?; nothing "without bwrap" '^  missing  QARGI_BWRAP names '
+out=$(QARGI_BWRAP=$T/none "$DA" try 2>&1); rc=$?; nothing "without bwrap" '^  missing  QARGI_BWRAP names'
 printf '#!/bin/sh\n[ "$1" != --version ] || { echo bubblewrap 0.9.0; exit 0; }\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$T/nobox"; chmod 755 "$T/nobox"
 cp -a "$TOOL" "$T/ubuntu"; mkdir -p "$T/sys/kernel"; echo 1 > "$T/sys/kernel/apparmor_restrict_unprivileged_userns"; sed -i "s#proc_sys=\"/proc/sys\"#proc_sys=\"$T/sys\"#" "$T/ubuntu/lib/sandbox_help.py"
 out=$(QARGI_BWRAP=$T/nobox "$T/ubuntu/bin/qargi" try 2>&1); rc=$?; nothing "without namespaces" '^           \(kernel.apparmor_restrict_unprivileged_userns is 1\)|apparmor_restrict_unprivileged_userns is 1'

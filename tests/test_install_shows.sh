@@ -112,6 +112,7 @@ out=$(inst --user 2>&1); rc=$?
 
 H=$T/home4; mkdir -p "$H"
 sed -i "s#/etc/os-release#$T/os-release#g" "$TL/install.sh"
+mkdir -p "$T/root/etc" "$T/root/sys"; sed -i "s#proc_sys=\"/proc/sys\"#proc_sys=\"$T/root/sys\"#; s#root=\"/\"#root=\"$T/root\"#" "$TL/lib/sandbox_help.py"
 BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout cmp ssh-keygen bwrap gitleaks) || exit 1
 rows() { local p=$PATH; PATH=$1; inst --user --dry-run 2>&1 | grep -v '^would '; PATH=$p; }
 devonly=' bash shellcheck ShellCheck python python3 python-yaml python3-yaml python3-pyyaml curl ca-certificates '
@@ -130,6 +131,11 @@ for d in 'arch:ID=arch' 'debian:ID=ubuntu\nID_LIKE=debian' 'fedora:ID="fedora"';
     ! grep -q "sha256sum" <<<"$out" && ok "${d%%:*}: its gitleaks package is named, no download" || no "${d%%:*}: $out"
   fi
 done
+printf 'ID=ubuntu\nVERSION_ID="24.04"\nID_LIKE=debian\n' | tee "$T/os-release" > "$T/root/etc/os-release"; mkdir "$T/root/sys/kernel"; echo 1 > "$T/root/sys/kernel/apparmor_restrict_unprivileged_userns"
+out=$(rows "$BARE")
+{ grep -q "^then the sandbox, which this system does not allow as it is" <<<"$out" && grep -q "^             sudo apparmor_parser -r " <<<"$out" && grep -q "^    sudo apt-get install .* bubblewrap" <<<"$out"; } \
+  && ok "Ubuntu 24.04: the lines for the sandbox come with the packages, in the first round" || no "Ubuntu 24.04, first round: $out"
+rm -r "$T/root/sys/kernel"
 echo 'ID=other' > "$T/os-release"; out=$(rows "$BARE")
 { grep -q "missing  git," <<<"$out" && [ "$(grep -cE '^ *(sudo|doas|su) ' <<<"$out")" = 0 ]; } && ok "an unknown distribution gets the list and no package line" || no "unknown distribution: $out"
 mkdir -p "$T/oldgit"; printf '#!/bin/sh\necho git version 2.34.1\n' > "$T/oldgit/git"; chmod 755 "$T/oldgit/git"

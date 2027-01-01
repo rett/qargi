@@ -9,7 +9,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 printf '#!/bin/sh\n[ "$1" != --version ] || { echo bubblewrap 0.9.0; exit 0; }\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$T/nobox"; chmod 755 "$T/nobox"
-LINES_MAX=26; [ -z "$(python3 -I -B lib/sandbox_help.py)" ] || LINES_MAX=44   # with the explanation of a sandbox that does not work here
+LINES_MAX=26; [ -z "$(python3 -I -B lib/sandbox_help.py)" ] || LINES_MAX=50   # with the explanation of a sandbox that does not work here
 NONE=$(python3 -I tests/hermetic.py hide "$T/noagent" claude codex) || exit 1
 cd "$T" || exit 1
 unset QARGI_PROJECT QARGI_CONF QARGI_STATE

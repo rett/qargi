@@ -70,6 +70,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi local clean` removes runs that hold read-only directories.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says.
 - An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes.
+- The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and its texts fit 80 columns.
 
 ### Security
 - A project's checks, push permissions and attribution rule can no longer be loosened by a plain `project set`, an import or a member.
