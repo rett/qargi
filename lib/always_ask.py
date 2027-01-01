@@ -1,5 +1,4 @@
-"""The owner's rule `always_ask` (docs/flow/owner-rules.md): bin/qargi calls main() with the command line before any verb runs. A
-member's run is not judged here: its guard and the verbs refuse it.
+"""The owner's rule `always_ask` (docs/flow/owner-rules.md): bin/qargi calls main() with the command line before any verb runs.
 
 Prints the words of the command line to run, NUL-separated. Exit 0: go on; else the refusal is on standard error."""
 import os

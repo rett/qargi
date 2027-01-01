@@ -796,9 +796,6 @@ def member(text):
     return n, sha
 
 
-# Standard output: base a commit, brief the task text, take {verdict, signoff, problems, report}, keep {held, recorded, verdict, report} (and failed), ended
-# {ok, failed, text}, guard the feature whose open review the run is, else {}, state JSON, note lines. --base-sha: where the review began, --facts: the JSON of
-# the report's check, --report: where the report is kept, --stray: what else the join holds.
 def main(argv):
     p = argparse.ArgumentParser(prog="signoff.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="what", required=True)
