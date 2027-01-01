@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Table tests for `qargi project validate|set` (no API). Run: tests/test_project.sh
 set -u
+# PART (tests/suite.txt names each): validate; set, with gated keys, unset and init; env, with the project id and the writer's locks; link, with remove and a
+# repository without a remote; without it, all.
+PARTS="validate set env link"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_project.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 export ROOT=$PWD   # exported: a few cases source lib/lib.sh in a child shell
 # shellcheck source=hermetic.sh
@@ -14,6 +20,22 @@ chk() { # name expected(0|1) jq-filter
   $DA project validate "$f" >/dev/null 2>&1; local rc=$?
   if [ "$rc" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $2)"; fail=1; fi
 }
+PROJECT_TOOL=$ROOT/bin/qargi
+project_unset() { (cd "$T" && "$PROJECT_TOOL" project unset "$@"); }
+vok() { echo "ok   $1"; }
+vno() { echo "FAIL $1${2:+: $2}"; fail=1; }
+VST=$T/s/verify-env.json; VAL=$T/s/audit.log
+vsnap() { sha256sum "$T/c/projects/$1.json" "$VST" 2>/dev/null | cut -d' ' -f1 | paste -sd' '; }
+vans() { jq -cS 'if (.verify | type) == "object" then .verify.environment else "no verify" end' "$T/c/projects/$1.json"; }       # the answers' declaration
+vent() { jq -c --arg n "$1" '.projects[$n] | if . == null then "no entry" else .declared end' "$VST" 2>/dev/null || echo "no state"; }                                  # the approved declaration
+vtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+# from $T: a member run refuses set of verify.environment and unset, and this test may run in a member's clone
+vset() { (cd "$T" && "$PROJECT_TOOL" project set "$@"); }
+# a member's run directory, and a lib/ whose marshal_refs.py cannot be imported
+mkdir -p "$T/mrun/clone"; : > "$T/mrun/ability"; : > "$T/mrun/refs.before"
+cp -r "$ROOT/lib" "$T/lib2"; printf 'raise RuntimeError("broken")\n' > "$T/lib2/marshal_refs.py"
+VR=$T/vattrepo; git init -q -b main "$VR"; echo x > "$VR/README"; git -C "$VR" add -A; git -C "$VR" -c user.name=t -c user.email=t@example.net commit -q -m one
+if part validate; then
 chk "valid template"                0 '.'
 chk "placeholder repo url"          1 '.repo.url="https://github.com/OWNER/REPO"'
 L='.repo.path="/srv/demo" | .repo.url=""'
@@ -233,6 +255,8 @@ chk "upstream.overlay_check: text"  1 '.upstream={remote:"upstream",branch:"main
 chk "upstream.overlay_check: empty word" 1 '.upstream={remote:"upstream",branch:"main",overlay_check:["make",""]}'
 chk "bad memory.tiers key"        1 '.memory.tiers={bogus:{path:"/x"}}'
 chk "absolute repo tier path"       1 '.memory.tiers={repo:{path:"/abs/mem"}}'
+fi
+if part set; then
 # profiles: each bad shape is refused with its own message
 chkm() { # name jq-filter expected-message-prefix
   local f=$T/a.json out; jq "$2" <<<"$base" > "$f"
@@ -547,8 +571,6 @@ msg=$($DA project set demo backlog.file /srv/b.md 2>&1); grep -qx 'was: (not set
 # Ordinary unset callers belong to the scratch fixture, even when this test
 # runs from an active member clone. Explicit member-refusal cases below retain
 # their member directory/mark; the production check is never bypassed.
-PROJECT_TOOL=$ROOT/bin/qargi
-project_unset() { (cd "$T" && "$PROJECT_TOOL" project unset "$@"); }
 rm -f "$AL"
 msg=$(project_unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'demo: backlog.file removed' <<<"$msg" && grep -qx 'was: "/srv/b.md"' <<<"$msg" && ! jq -e '.backlog | has("file")' $T/c/projects/demo.json >/dev/null \
@@ -587,13 +609,11 @@ done
 cp $T/before.json $T/c/projects/demo.json
 # a member never runs it: from a member's run directory, or with the member mark in the environment
 $DA project set demo backlog.file /srv/b.md >/dev/null 2>&1; cp $T/c/projects/demo.json $T/before.json
-mkdir -p "$T/mrun/clone"; : > "$T/mrun/ability"; : > "$T/mrun/refs.before"
 msg=$(cd "$T/mrun/clone" && "$ROOT/bin/qargi" project unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused in a member's run directory" || { echo "FAIL unset in a run dir (rc=$rc): $msg"; fail=1; }
 msg=$(env "QARGI_MEMBER_""RUN=1" $DA project unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused with the member mark in the environment" || { echo "FAIL unset with the mark (rc=$rc): $msg"; fail=1; }
 # a check that cannot answer is a refusal, not "not a member": the same script from a copy of lib/ whose marshal_refs.py cannot be imported (python's message stays on stderr)
-cp -r "$ROOT/lib" "$T/lib2"; printf 'raise RuntimeError("broken")\n' > "$T/lib2/marshal_refs.py"
 msg=$(cd "$T" && "$T/lib2/project.sh" unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'could not tell whether this is a member run' <<<"$msg" && grep -q 'broken' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused when the member check fails (fail closed)" || { echo "FAIL unset with a failing check (rc=$rc): $msg"; fail=1; }
 project_unset demo backlog.file >/dev/null 2>&1; cp $T/before.json $T/c/projects/demo.json
@@ -708,19 +728,12 @@ out=$($FX project attach "$HR" --name hintp 2>&1)
 grep -qx "repo has its own .agent/skills (1 skill): qargi packs link hintp offers to use the library's instead and shows which are new" <<<"$out" && ! grep -q "repo has its own .claude/skills" <<<"$out" \
   && echo "ok   a project with a provider: the hint names that provider's skills directory only" || { echo "FAIL hint for the provider: $out"; fail=1; }
 
+fi
+if part env; then
+
 # --- verify.environment: validation, the gated change and the approved declaration (lib/project.sh; the declaration and the state entry are lib/suite_env.py's)
 # The answer is a declaration a whole-suite run is started under; `project set|unset` changes it (a loosening takes a plan token and the owner's words),
 # the declaration last accepted is kept in the state (STATE/verify-env.json) and every route that stores a whole answers file must leave it as it is.
-vok() { echo "ok   $1"; }
-vno() { echo "FAIL $1${2:+: $2}"; fail=1; }
-VST=$T/s/verify-env.json; VAL=$T/s/audit.log
-vsnap() { sha256sum "$T/c/projects/$1.json" "$VST" 2>/dev/null | cut -d' ' -f1 | paste -sd' '; }
-vans() { jq -cS 'if (.verify | type) == "object" then .verify.environment else "no verify" end' "$T/c/projects/$1.json"; }       # the answers' declaration
-vent() { jq -c --arg n "$1" '.projects[$n] | if . == null then "no entry" else .declared end' "$VST" 2>/dev/null || echo "no state"; }                                  # the approved declaration
-vtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
-# the callers of set belong to the scratch fixture even when this test runs from an active member clone (set of verify.environment is refused in a member run,
-# as unset is); the member cases below keep their run directory and mark
-vset() { (cd "$T" && "$PROJECT_TOOL" project set "$@"); }
 vcase() { # NAME EXPECTED-EXIT 'jq filter on the template answers' [GREP]: validate
   local f=$T/v.json; jq "$3" <<<"$base" > "$f"; local out rc=0; out=$($DA project validate "$f" 2>&1) || rc=$?
   if [ "$rc" = "$2" ] && { [ -z "${4:-}" ] || grep -q -- "$4" <<<"$out"; }; then vok "$1"; else vno "$1" "exit $rc, wanted $2: $out"; fi
@@ -947,7 +960,6 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 { [ $rc = 0 ] && [ -f "$T/c/projects/vnew2.json" ] && [ "$(vent vnew2)" = '"no entry"' ]; } && vok "new: with nothing approved the project is stored and no entry is written" || vno "new without an entry (rc=$rc)"
 # attach --force keeps the declaration (the stored answers win the merge), and refuses when the stored answers no longer match the state
 echo "$base" | jq '.project = "vatt" | .repo.path = ""' > $T/va.json
-VR=$T/vattrepo; git init -q -b main "$VR"; echo x > "$VR/README"; git -C "$VR" add -A; git -C "$VR" -c user.name=t -c user.email=t@example.net commit -q -m one
 git -C "$VR" rev-parse -q --verify HEAD >/dev/null && vok "the attach repository has its commit (the identity is given on the command line)" || vno "the attach repository has no commit"
 out=$($DA project attach "$VR" --name vatt --url https://github.com/example/vatt 2>&1); tok=$(vtok <<<"$out")
 $DA project attach "$VR" --name vatt --url https://github.com/example/vatt --plan "$tok" --approved go >/dev/null 2>&1 || vno "attach vatt"
@@ -1339,6 +1351,10 @@ msg=$(timeout 60 $DA project init vlock2 --answers $T/vlock2.json 2>&1); rc=$?
 : > "$T/lk.release"; wait "$hp"; rc=0; wait "$ip" || rc=$?
 { [ $rc = 0 ] && [ "$(vent vlock | jq -r .fds)" = ci-like ]; } && vok "and the waiting init goes through once the lock is free" || vno "init after the lock was free (rc=$rc)" "$(cat "$T/lk.out")"
 
+fi
+if part link; then
+mkdir -p "$T/c/projects"
+
 # --- project link | unlink: skills, agents and memory, linked from ~/.qargi into the checkout and the runtime's memory directory
 # One plan and one token for the lot; a worktree gets its links by running the verb inside it; nothing records the worktrees. A member's run
 # never applies, so work from the temporary directory (this test may itself run in one).
@@ -1549,4 +1565,5 @@ out=$($DA project set norem models.provider.cloud claude-platform 2>&1); rc=$?
 $DA project set norem repo.url https://github.com/example/norem >/dev/null 2>&1 && $DA project set norem models.provider.cloud claude-platform >/dev/null 2>&1 || no "setup: a URL, then the cloud runtime"
 out=$($DA project set norem repo.url '""' 2>&1); rc=$?
 { [ $rc != 0 ] && [ "$(jq -r .repo.url "$T/c/projects/norem.json")" = https://github.com/example/norem ]; } && ok "nor can the URL be taken away while it has one" || no "url taken away: rc=$rc $out"
+fi
 exit $fail

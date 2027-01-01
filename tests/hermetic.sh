@@ -44,34 +44,19 @@ mkdir -p "$HERMETIC/home" "$HERMETIC/bin" "$HERMETIC/tmp"
 _path=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" "$HERMETIC/path") \
   || { echo "hermetic test: cannot make the native stops in $HERMETIC/stop" >&2; rm -rf "$HERMETIC"; exit 1; }
 # the wrapper: the real python3 with -B. `python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script and test starts that way.
-# In a suite run it also names the bytecode cache of the run (tests/bytecode.py), through HERMETIC/pyc: a directory of the test's own that links the parts of
-# the cache to the paths python looks for them under (the source's path below the prefix), so that a copy of the tool gets a link of its own (link_bytecode)
-# and nothing is written to the cache, which every test shares. A cache this test could write to is not used (it is not finished, or the user is root, whom
-# no mode stops), nor one of another user, who could change it. compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
-# So are lib/prepared_request.py and lib/local_run.py: `agent for` knows them by the command line of the process that asks it (request_lookup of lib/agent.sh,
-# which takes no option but -B and -I before the script), and would answer them as a call from outside a run; what these two start reads the cache.
+# The python3 of the run's bytecode cache (tests/bytecode.py) is used only when this user owns the cache and cannot write to it. compileall runs without it:
+# what it compiles belongs beside the source.
 HERMETIC_PYC=
-if [ -n "$_pyc" ] && [ -f "$_pyc/roots" ] && [ -O "$_pyc" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
-# link_bytecode DIR: python3 finds the compiled modules of DIR/lib, a checkout or a copy of the tool, in the cache; a module of DIR that was edited is
-# compiled from its source (the cache is checked by hash). Does nothing without a cache.
-link_bytecode() {
-  local d
-  [ -n "$HERMETIC_PYC" ] && d=$(cd "$1" 2>/dev/null && pwd -P) || return 0
-  mkdir -p "$HERMETIC/pyc$d/bin" "$HERMETIC/pyc$d/tests" && ln -sfn "$HERMETIC_PYC/lib" "$HERMETIC/pyc$d/lib"   # bin and tests: for a path spelled bin/../lib
-}
-if [ -n "$HERMETIC_PYC" ]; then
-  while IFS= read -r _d; do mkdir -p "$HERMETIC/pyc${_d%/*}" && ln -sfn "$HERMETIC_PYC/std$_d" "$HERMETIC/pyc$_d"; done < "$HERMETIC_PYC/roots"
-  link_bytecode "$(dirname "${BASH_SOURCE[0]}")/.."
-fi
+if [ -n "$_pyc" ] && [ -x "$_pyc/py/bin/python3" ] && [ -O "$_pyc" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
 if _py=$(command -v python3); then
   if [ -n "$HERMETIC_PYC" ]; then
-    printf '#!/bin/sh\ncase "$*" in *compileall*|*/lib/prepared_request.py*|*/lib/local_run.py*) exec %s -B "$@";; esac\nexec %s -B -X pycache_prefix=%s "$@"\n' "'$_py'" "'$_py'" "'$HERMETIC/pyc'" > "$HERMETIC/bin/python3"
+    printf '#!/bin/sh\ncase "$*" in *compileall*) exec %s -B "$@";; esac\n[ ! -x %s ] || exec %s -B "$@"\nexec %s -B "$@"\n' "'$_py'" "'$HERMETIC_PYC/py/bin/python3'" "'$HERMETIC_PYC/py/bin/python3'" "'$_py'" > "$HERMETIC/bin/python3"
   else
     printf '#!/bin/sh\nexec %s -B "$@"\n' "'$_py'" > "$HERMETIC/bin/python3"
   fi
   chmod 755 "$HERMETIC/bin/python3"
 fi
-unset _py _pyc _d
+unset _py _pyc
 export HOME=$HERMETIC/home QARGI_CONF=$HERMETIC/conf QARGI_STATE=$HERMETIC/state PATH=$HERMETIC/bin:$HERMETIC/stop:$_path
 unset _path
 export XDG_CONFIG_HOME=$HERMETIC/home/.config XDG_STATE_HOME=$HERMETIC/home/.local/state
@@ -193,13 +178,11 @@ no_managed_settings() {
   jq --arg none "$HERMETIC/none" '.barrier.hook_settings.sources.managed |= map(if (.path // .dir // "") | startswith("/") then with_entries(if .key == "path" or .key == "dir" then .value = $none + .value else . end) else . end)' \
     "$f" > "$f.new" && mv "$f.new" "$f"
 }
-# copy_tool SRC DEST [NAME...]: copies the entries of TOOL_DIRS that exist in SRC (or only the NAMEs given) into DEST, made if missing, and lets the copy
-# use the bytecode cache of the suite run (link_bytecode).
+# copy_tool SRC DEST [NAME...]: copies the entries of TOOL_DIRS that exist in SRC (or only the NAMEs given) into DEST, made if missing.
 copy_tool() {
   local src=$1 dest=$2 d; shift 2
   local -a names=("$@")
   [ ${#names[@]} -gt 0 ] || read -ra names <<<"$TOOL_DIRS"
   mkdir -p "$dest"
-  link_bytecode "$dest"
   for d in "${names[@]}"; do [ ! -e "$src/$d" ] || cp -r "$src/$d" "$dest/"; done
 }

@@ -85,6 +85,11 @@ def heredoc_word(text, k):
     return ("".join(word), i) if i > k and (word or quoted) else None
 
 
+# characters that scan_line takes as they are: outside a single-quoted string, and in one
+PLAIN = re.compile(r"""[^\\'"$`()#<]+""")
+PLAIN_SINGLE = re.compile(r"[^\\']+")
+
+
 def scan_line(text, q=""):
     """Returns (code, tail, q, qcol, closed, heredocs, cont) for one line, read from the open quote stack q.
 q has one character per open thing: ' " quotes, $ for $'...', ( for $( ) or a group, ` a backtick, a arithmetic. heredocs holds (strip tabs, word,
@@ -107,6 +112,11 @@ A quote inside `$( )` inside a string is its own quote; comments and closed stri
     while k < len(text):
         c = text[k]
         top = st[-1] if st else ""
+        m = (PLAIN_SINGLE if top and top in "'$" else PLAIN).match(text, k)
+        if m:
+            put(m.group())
+            k = m.end()
+            continue
         if top in ("'", "$"):
             if top == "$" and c == "\\" and k + 1 < len(text):
                 buf.append(text[k:k + 2])
@@ -405,6 +415,10 @@ def tmp_hit(line):
     return False
 
 
+# every rule of lint but absent needs one of these in the line
+HINT = re.compile(r"/tmp|/var/lock|/dev/shm|/run|port|127\.|localhost|0\.0\.0\.0|::1|bind|XDG_RUNTIME_DIR|flock|SECONDS|date|time\.|assert(?:Less|Greater)|pkill|pgrep|killall|rm|sleep")
+
+
 def lint(path):
     name = os.path.basename(path)
     py = name.endswith(".py")
@@ -436,7 +450,7 @@ def lint(path):
     if not has and "source" not in file_allow:
         out.append("%s:1: source: does not %s" % (name, "import hermetic" if py else "source tests/hermetic.sh"))
     for i, line in enumerate(lines):
-        if comment(line):
+        if not HINT.search(line) and "grep" not in line or comment(line):
             continue
         if tmp_hit(line):
             add(i, "tmp", "a literal /tmp, /dev/shm or /run path: " + line.strip()[:100])
