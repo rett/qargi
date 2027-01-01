@@ -98,7 +98,7 @@ file is not listed or a listed file does not exist. The budget is the time the s
 that takes more than 1.5 times its budget is reported; a budget is re-recorded from the last whole-suite run, rounded up by a tenth.
 
 - `bash tests/run.sh`: every step, as many at a time as there are CPUs (`-j N`; `-j 1` is the serial run).
-- `bash tests/run.sh --tier fast`: the fast tier, every area, about 12 minutes.
+- `bash tests/run.sh --tier fast`: the fast tier, about 7 minutes.
 - `bash tests/run.sh --only PATTERN`: steps whose command matches the extended regular expression. A selection of no step (a pattern that
   matches none, a shard of 0 steps) fails: `FAILED: no step selected`, exit 1 (`--plan` only prints and is exempt).
 - `bash tests/run.sh --shard 2/6 --durations tests/durations.txt`: the second of six parts, balanced by recorded durations (CI).
@@ -123,7 +123,7 @@ steps: a run selects the same steps as before, so a green run runs the same step
 the same. A step's phase follows its budget in `tests/suite.txt`, not its recorded duration, so the phases are the same with and without
 `--durations`; a step that grew slower is warned about as over budget, and moves when its budget is re-recorded.
 
-Tiers: `fast` is a quick run that has every area in it (about 12 minutes); `full` steps run only in the whole run. `-j N` sets how many
+Tiers: `fast` is a quick run (about 7 minutes); `full` steps run only in the whole run, or when `--changed-from` matches what they cover. What decides about approvals, finishing, gates, the guard, signing, the sandbox and the secret scan always has a part in `fast`. `-j N` sets how many
 steps run at once (default: the CPUs); the verdict is the same at every `-j`, and `-j 1` is the serial run. A step marked `serial` runs
 alone after the others. A shard is one of K parts of the selected steps, dealt longest first to the least loaded part by the recorded
 duration of a step (`--durations FILE`) or else its budget. Within a phase the steps start longest first, by the durations of `--durations` or else of

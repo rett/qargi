@@ -6,7 +6,7 @@
 #
 #   -j N             run N steps at a time (default: the number of CPUs, at most the cgroup CPU quota when there is one;
 #                     -j 1 runs the steps one after the other, phase by phase, in the manifest's order)
-#   --tier T          fast: the steps marked fast (about 12 minutes); all: every step (default)
+#   --tier T          fast: the steps marked fast (about 7 minutes); all: every step (default)
 #   --only PAT        only the steps whose command matches the extended regular expression PAT
 #   --changed-from REF   with --tier fast: also the steps whose `covers` globs match a file changed since REF (git diff REF...HEAD),
 #                     and those whose command names a changed file; a step with no `covers` is not added by its globs
