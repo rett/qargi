@@ -408,6 +408,8 @@ class Review(Base):
         self.assertEqual(e["signoff"], {"head": "1" * 40, "tree": "2" * 40, "base": "3" * 40, "ci_files": ["a.yml"]})
         self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(e))), [])
         self.assertIn("accept (sign-off)", H.table([e]))
+        e["signoff"]["asks"] = [{"path": "lib/x", "blob": "100644 " + "1" * 40, "answer": "same"}]
+        self.assertEqual(errors(K.validate(K.registry_path("qargi-history-entry"), json.dumps(e))), [])
         for bad in ({"verdict": "revise"}, {"head": "3" * 40}, {"cls": "write"}, {"base_sha": ""}, {"began": None}):
             with self.subTest(bad=bad), self.assertRaises(H.HistoryError):
                 self.signed(**bad)

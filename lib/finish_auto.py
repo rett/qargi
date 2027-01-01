@@ -76,7 +76,7 @@ def same_repository(url, to):
 
 class Finish:
     def __init__(self, a):
-        self.a, self.run, self.entries = a, "", []
+        self.a, self.run, self.entries, self.doc = a, "", [], None
         r = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
         self.env = [n for n in ELSEWHERE if n in os.environ]
         for name in r.stdout.split():  # GIT_DIR and the like win over -C
@@ -100,9 +100,15 @@ class Finish:
     def answers(self, name):
         return (self.stored.get(name) or ({}, None))[0] or {}
 
-    def review(self):
+    def signed(self):
+        """One reading for `review` and `paths`, so that both speak of the same sign-off."""
         a = self.a
-        doc = S.state(a.project, a.repo, a.branch, a.head, a.member, a.stray)
+        if self.doc is None:
+            self.doc = S.state(a.project, a.repo, a.branch, a.head, a.member, a.stray)
+        return self.doc
+
+    def review(self):
+        a, doc = self.a, self.signed()
         text = [line.removeprefix("sign-off: ") for line in S.lines_of(doc, a.branch, a.head)]
         if doc["state"] == "accept":
             self.entries = [doc["entry"]["id"]]
@@ -171,13 +177,14 @@ class Finish:
             raise ValueError("git diff --raw")
         rows = [(m.split(" "), p) for m, p in zip(raw[0::2], raw[1::2])]
         asked = [w for w, _, _ in self.rules()["lists"]["ask_paths"]]
-        own = S.own_repo(a.repo, base, a.head)
-        hit = []
+        asks, hit = {}, []
+        if S.own_repo(a.repo, base, a.head):
+            asks = dict(S.asks_open(a.project, a.repo, a.branch, base, a.head, a.member, self.signed()))
         for modes, p in rows:
             if ":160000" == modes[0] or "160000" == modes[1] or p == ".gitmodules":
                 hit.append("%s (a submodule)" % S.name(p))
-            elif p in S.ASKS and own:
-                hit.append("%s (it decides what qargi asks)" % S.name(p))
+            elif p in asks:
+                hit.append("%s (%s)" % (S.name(p), asks[p]))
             else:
                 hit += ["%s (the owner's rule ask_paths %s)" % (S.name(p), ascii(w)) for w in asked if touches(w, p)][:1]
         return (False, "it changes " + some(hit)) if hit else (True, "none of the %d changed path(s) is one the owner is asked about" % len(rows))
