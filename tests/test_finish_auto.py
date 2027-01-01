@@ -6,6 +6,7 @@ import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import hashlib
 import json
 import os
+import pathlib
 import re
 import socket
 import subprocess
@@ -836,7 +837,7 @@ class Skips(Base):
         self.commit("later", {"later": "1\n"})
         self.assertIn("which this head does not hold", self.held(["a"], ["a"])[1])
         path = os.path.join(self.home, "list.json")
-        for make in (lambda: open(path, "w").write("{"), lambda: open(path, "w").write('{"sha": "%s", "skips": [1]}' % self.head), lambda: os.symlink("gone", path), lambda: os.mkdir(path)):
+        for make in (lambda: pathlib.Path(path).write_text("{"), lambda: pathlib.Path(path).write_text('{"sha": "%s", "skips": [1]}' % self.head), lambda: os.symlink("gone", path), lambda: os.mkdir(path)):
             if os.path.lexists(path):
                 os.unlink(path)
             make()

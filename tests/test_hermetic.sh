@@ -335,12 +335,13 @@ lint=$(python3 -I tests/hermetic_lint.py tests 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$lint" ] && ok "lint: no test file breaks a rule" || no "lint of the tests: $lint"
 lint=$(python3 -I tests/hermetic_lint.py tests/fixtures/hermetic-lint 2>&1)
 for want in test_nosource.sh:source test_py.py:source test_tmp.sh:tmp test_pgrep.sh:pgrep test_sleep.sh:sleep test_py.py:sleep test_rm.sh:rm \
-            test_port.sh:port test_lock.sh:lock test_clock.sh:clock test_py.py:clock test_absent.sh:absent; do
+            test_port.sh:port test_lock.sh:lock test_clock.sh:clock test_py.py:clock test_absent.sh:absent test_skip.sh:skip; do
   grep -q "^${want%%:*}:[0-9]*: ${want##*:}:" <<<"$lint" && ok "lint: ${want%%:*} breaks rule ${want##*:}" || no "lint misses ${want%%:*} / ${want##*:}: $lint"
 done
 [ "$(grep -c '^test_tmp.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_pgrep.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_rm.sh:' <<<"$lint")" = 3 ] \
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
+[ "$(grep -c '^test_skip.sh:' <<<"$lint")" = 2 ] && ok "lint: a case left out that is not in parentheses is found, and neither one that is nor the name of a passing case" || no "lint: skip lines found: $lint"
 # SLEEP stands for the word, so this file holds no wait of its own for the lint to read
 mkdir -p "$T/lintsleep"
 sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'
