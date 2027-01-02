@@ -172,8 +172,8 @@ manifest = first.find(r"^RUN=(.+)$", "no run") + "/out/manifest.json"
 for text, why in (("", "JSONDecodeError"), ("[]", "TypeError"), ('{"status": "DONE"}', "KeyError")):
     file_case("the report %r" % text, manifest, text, "the report cannot be read: " + why)
 record, = glob.glob(made + "/records/**/*.pass.json", recursive=True)
-for text, why in (("{", "JSONDecodeError"), ("[]", "TypeError")):
-    file_case("the signed record %r" % text, record, text, "the signed record cannot be read: " + why)
+for text in "{", "[]":
+    file_case("the signed record %r" % text, record, text, "the signed record cannot be read: ValueError: not an envelope in the one form of a record")
 PY
 rc=$?; cat "$T/o"; { [ $rc = 0 ] && [ "$(grep -c '^ok ' "$T/o")" = 11 ] && ! grep -q "^FAIL" "$T/o"; } && ok "answers of another form" || no "answers of another form: rc=$rc"
 
