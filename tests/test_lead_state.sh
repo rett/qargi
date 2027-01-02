@@ -536,10 +536,16 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 
 LD_REL=state/$LDIR
 stray_seat() { rm -rf "$1"; cp -a "$A/s" "$1"; }
+move_stops() {  # STATE WHAT NEXT: move-check names what stops the export
+  run SA env QARGI_STATE="$1" "$DA" lead move-check --project app --json; rc=$?
+  [ "$rc" = 1 ] && jq -e --arg w "$2" --arg n "$3" '.ok == false and (.lost | map(select(.kind == "ledger" and (.what | startswith($w)) and (.next | contains($n)))) | length == 1)' "$T/o" >/dev/null \
+    || no "move-check of a ledger that stops the export ($2): rc=$rc $(cat "$T/o" "$T/e")"
+}
 ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger directory PLACE was replaced, by COMMAND
   stray_seat "$T/s-gone"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
   run SA env QARGI_STATE="$T/s-gone" "$DA" lead state export --out "$X/gone" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Bring back the directory itself' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Bring back the directory itself'
   rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
 }
 for d in check-records "${LDIR%/*/*/*/*}"; do
@@ -619,7 +625,8 @@ old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, t
   stray_seat "$T/s-stop"; mkdir -p "$T/s-stop/$OLD"; echo 'a fail of version 1' > "$T/s-stop/$OLD/0001.fail.json"
   (cd "$T/s-stop" && o=$OLD bash -c "$4") || no "(setup) $1"
   run SA env QARGI_STATE="$T/s-stop" "$DA" lead state export --out "$X/stop" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
+  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && grep -qF 'Do not delete a record: make it readable, or put the file itself in the place of the link. What is no record can be moved away' "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-stop" "state/$2 $3" 'Do not delete a record'
   chmod -R u+rwx "$T/s-stop"; rm -rf "$X/stop"
 }
 d1=$(dirname "$OLD")
