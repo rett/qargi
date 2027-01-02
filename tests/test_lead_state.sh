@@ -544,14 +544,20 @@ move_stops() {  # STATE WHAT NEXT: move-check names what stops the export
 ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger directory PLACE was replaced, by COMMAND
   stray_seat "$T/s-gone"; mkdir -p "$T/s-gone/check-records/check-record-1"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
   run SA env QARGI_STATE="$T/s-gone" "$DA" lead state export --out "$X/gone" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
-  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link'
+  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Do not delete it: make it readable, or put the directory itself, with what it holds, in its place' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Do not delete it: make it readable, or put the directory itself, with what it holds, in its place'
   rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
 }
 for d in check-records "${LDIR%/*/*/*/*}" check-records/check-record-1; do
   ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
   [ "$(id -u)" = 0 ] || ledger_gone 'not listable' "$d" 'Permission denied' mkdir -m 000
 done
+for d in check-records "${LDIR%/*/*/*/*}" check-records/check-record-1; do ledger_gone 'a regular file' "$d" 'Not a directory' touch; done
+stray_seat "$T/s-head"; rm "$T/s-head/check-records/check-record-2/HEAD"
+run SA env QARGI_STATE="$T/s-head" "$DA" lead state export --out "$X/head" --project app; rc=$?
+[ "$rc" = 1 ] && grep -qF 'state/check-records/check-record-2/HEAD is missing beside the records' "$T/e" && grep -qF 'Bring it back from a copy of the ledger' "$T/e" && [ ! -e "$X/head/manifest.json" ] \
+  && ok "export stops: a ledger without its HEAD" || no "a ledger without its HEAD: rc=$rc $(cat "$T/e")"
+move_stops "$T/s-head" 'state/check-records/check-record-2/HEAD is missing beside the records' 'Bring it back from a copy of the ledger'
 stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
 run SA env QARGI_STATE="$T/s-stray" "$DA" lead state export --out "$X/stray" --project app; rc=$?
 MS=$X/stray/manifest.json

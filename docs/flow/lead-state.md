@@ -217,8 +217,9 @@ Before anything is written, the plan checks:
   `GATE_LEDGER` names a ledger elsewhere, the plan says that you have to copy `check-record-1` there before the next gate run.
   For this directory and for the ledger itself (`check-record-2`), the export stops, makes no bundle and names the place when a directory there
   cannot be listed or is a link, or when a record or the ledger's `HEAD` cannot go along (a link, a file that cannot be read or is too large). It
-  also stops when `STATE/check-records` cannot be listed or is a link to nothing. Do not delete a record: make it readable, or put the file or
-  directory itself in the place of the link. What is no record can be moved away.
+  also stops when `STATE/check-records` cannot be listed or is a link to nothing, when it or a ledger directory in it is a regular file, and
+  when the ledger has records but no `HEAD`. Do not delete a record: make it readable, or put the file or directory itself in the place of the
+  link. What is no record can be moved away.
   `qargi lead move-check` names the first such place too;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in

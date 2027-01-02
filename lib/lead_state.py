@@ -741,7 +741,8 @@ def ledger_hidden(state):
         try:
             names = sorted(os.listdir(d))
         except OSError as e:
-            if os.path.islink(d) or not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+            own = d == dirs[0] or os.path.basename(d) in ("check-record-1", "check-record-2")
+            if os.path.islink(d) or not (isinstance(e, FileNotFoundError) or (isinstance(e, NotADirectoryError) and not own)):
                 return "state/" + clean(os.path.relpath(d, state)), "cannot be listed (%s)" % ("a link to nothing" if os.path.islink(d) else e.strerror or e)
             continue
         if d == dirs[0]:
@@ -880,15 +881,16 @@ class Export:
         """The files of one ledger directory. LedgerStop for a record (or HEAD, when given) that cannot go along and for a directory that could hide one."""
         CR = load_lib("check_record")
 
-        def stop(path, what):
-            raise LedgerStop("%s %s: %s" % (clean(rel_top + os.path.relpath(path, top)).removesuffix("/.")[:400], what, why),
-                             "Do not delete a record: make it readable, or put the file or directory itself in the place of the link. What is no record can be moved away")
+        def stop(path, what, way="Do not delete a record: make it readable, or put the file or directory itself in the place of the link. What is no record "
+                                 "can be moved away"):
+            raise LedgerStop("%s %s: %s" % (clean(rel_top + os.path.relpath(path, top)).removesuffix("/.")[:400], what, why), way)
 
         def unlisted(e):
             if e.filename != top or not isinstance(e, (FileNotFoundError, NotADirectoryError)):
                 stop(e.filename, "cannot be listed (%s)" % (e.strerror or e))
         if os.path.islink(top):
             stop(top, "is a symbolic link")
+        records = False
         for d, dirs, files in os.walk(top, onerror=unlisted):
             level = 0 if d == top else os.path.relpath(d, top).count(os.sep) + 1
             dirs[:] = sorted(n for n in dirs if not (skip and skip(os.path.join(d, n), level, True)))
@@ -911,15 +913,18 @@ class Export:
                 self.add("checks", rel_top + os.path.relpath(p, top), p)
                 if record and len(self.entries) == entries:
                     stop(p, "cannot go along (%s)" % (self.left[-1]["why"] if len(self.left) > left else "no bundle takes this name"))
+                records = records or bool(record and p != head)
                 if len(self.entries) > ENTRIES_MAX:
                     raise Fail("more than %d files to export: the bundle is not made" % ENTRIES_MAX)
+        if head and records and not os.path.lexists(head):
+            stop(head, "is missing beside the records", "Bring it back from a copy of the ledger: without it no seat takes the records in, and qargi gate writes none")
 
     def ledger(self, state):
         """LedgerStop when a record of the gate would stay behind unseen."""
         hidden = ledger_hidden(state)
         if hidden:
             raise LedgerStop("%s %s: what qargi gate recorded there, a fail too, would be unknown on the new seat" % hidden,
-                             "Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link")
+                             "Do not delete it: make it readable, or put the directory itself, with what it holds, in its place")
         strays = dict(ledger_strays(state))
         by_path = {os.path.join(state, w[len("state/"):]): w for w in strays}
 
