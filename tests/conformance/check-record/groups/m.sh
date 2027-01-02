@@ -1459,3 +1459,21 @@ fx_M57() {
   done
   return 0
 }
+
+# one ref named refs/check-record/2 makes the server refuse the record refs of every tree: the pass stands in the ledger, a run says that its push
+# failed, and a merge does not land (spec 9.3; 12, step 5; 14)
+fx_M58() {
+  m_setup
+  mkremote || fail "mkremote failed"
+  cr_git -C "$REM" update-ref refs/check-record/2 "$B0" || fail "cannot plant the ref"
+  m_merger conforming
+  mkchecks 'a true\n'
+  gate run --commit "$F" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  [ -s "$ERR" ] || fail "stderr does not report the failed push"
+  gate merge --into dev --from feat --checks "$CHECKS" --remote "$REM" -- "${MGR[@]}"
+  m_expect_refused
+  m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
+  [ -z "$(m_tip)" ] || fail "rem.git holds a record ref below the planted one"
+  expect_eq "$(cr_git -C "$REM" rev-parse refs/check-record/2)" "$B0" "the planted ref"
+}
