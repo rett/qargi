@@ -427,7 +427,7 @@ Every record of a ledger, under any key, is also a link of one chain through the
   4. replace `HEAD` (temporary name, sync, rename).
 - The wait for the append lock MUST be bounded, at 60 seconds or less. A wait that runs out before the pending record exists is an infrastructure error with nothing written; later, the error rules of section 6.9 apply.
 - *Informative:* a crash between the very first record of a ledger and its `HEAD` leaves a ledger that refuses every append. No repair is defined; a person has to look at it.
-- *Informative:* when a record is damaged and no copy of it exists, the ledger stays closed. Only a person can go on, by putting the whole ledger aside and starting a new one, and every fail that only the old one holds is then forgotten. [The guide of qargi](../../flow/gate.md#when-a-record-is-damaged) has the steps.
+- *Informative:* when a record is damaged and no copy of it exists, the ledger stays closed. Only a person can go on, by putting the whole directory `LEDGER/check-record-2` aside and leaving `LEDGER/check-record-1` in its place; the next run starts a new one. That ledger knows none of the earlier fails, those on the remote included. [The guide of qargi](../../flow/gate.md#when-a-record-is-damaged) has the steps.
 
 ### 9.3 Record refs
 
@@ -447,7 +447,7 @@ Every record of a ledger, under any key, is also a link of one chain through the
   5. push `COMMIT:refs/check-record/2/<tree>` without force;
   6. when the push is refused because the ref moved after the fetch, or because another push holds its lock, start again from 1, at most 5 times in all. Any other refusal ends the push.
 - An implementation MUST push after the last record of a run with a remote. A run that wrote no record pushes nothing, unless its key already had a final fail and the record ref as fetched lacks a record of this key: then it MUST push too. An implementation MAY push at any other time.
-- When a link stands in the place of a base, checks digest or env directory of the tree in the ledger, such a directory cannot be listed, or a record of the key that the run read or wrote is gone, the implementation MUST NOT push and MUST say so on stderr: the remote would lack a record, which can be a fail, without a word.
+- When a link stands in the place of a base, checks digest or env directory of the tree in the ledger, such a directory cannot be listed, a record file of the tree, under any key, is not readable, or a record of the key that the run read or wrote is gone, the implementation MUST NOT push and MUST say so on stderr: the remote would lack a record, which can be a fail, without a word.
 - A failed push is reported on stderr, and the records stand in the ledger. The word and the exit code of `run` do not change. Only `merge` depends on the push (section 12, step 5).
 - The implementation MAY keep `refs/check-record/2/<tree>` in the real repository at the last pushed commit. It MUST move that ref only forward.
 
@@ -536,7 +536,7 @@ Three files, tracked in the repository under `.check-record/`:
 | `sandbox_profiles` | `ID SHA256`: a profile id (section 6.4) and the sha256 of its canonical bytes |
 | `envs` | one env id; a line `.` or `..` is refused |
 
-- Each is an ordinary file (mode 100644 or 100755) of printable ASCII and LF. Blank lines and lines starting with `#` are ignored. Any other line that has not its form, and a repeated line, make the file invalid.
+- Each is an ordinary file (mode 100644 or 100755) of at most 1048576 bytes, in printable ASCII and LF. Blank lines and lines starting with `#` are ignored. Any other line that has not its form, and a repeated line, make the file invalid.
 - In `allowed_signers`, a KEY that stands on two lines makes the file invalid. A principal MAY have several keys.
 - In `sandbox_profiles`, one id MAY have several lines with different sha256 values, one for each machine layout. A line for `none` MUST carry the sha256 of the built-in `none`. Listing `none` lets unsandboxed records be written and read locally; CI still never accepts them.
 - The trust set is valid only when all three files are there and valid, and it lists at least one signer, one env and one profile other than `none`. This holds wherever one is read, `--trust DIR` and the bootstrap commit included.
@@ -662,7 +662,7 @@ The same care applies to the verifier program, the job definition that calls it,
 11. **C keeps a valid trust set.** The tree of C has no `.check-record` entry, or a valid trust set.
 12. **No old record.** There is no old record of (tree(C), the target, the required env) in the history of `refs/check-record/1/<tree(C)>` (section 9.5). When that ref is there and is not a commit, its trees cannot be read, or one of them holds an entry with another mode than item 8 names, C is rejected.
 
-Anything else is rejected. Whatever the refs hold, CI ends with a decision or a usage error. CI SHOULD run the ledger audit per principal over the records that it fetched, and report what it finds as warnings. A root commit has no first parent, so CI never accepts one.
+Anything else is rejected. Whatever the refs hold, CI ends with a decision or a usage error. A verifier MAY set limits on what it reads and how long it takes. Beyond them it gives no acceptance. CI SHOULD run the ledger audit per principal over the records that it fetched, and report what it finds as warnings. A root commit has no first parent, so CI never accepts one.
 
 CI judges by the key. It accepts a commit that no record names, when the records of its key name other commits that CI finds, for example the branch commit of an up-to-date merge.
 

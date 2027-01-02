@@ -253,7 +253,7 @@ defines predicates of its own.
 | signature | an SSH signature in an envelope around the statement | an [envelope](https://github.com/in-toto/attestation/blob/main/spec/v1/envelope.md) around the statement | an envelope | an envelope |
 
 A record also holds what these three define no field for: the tree and the parent for which the result counts, and the chain to
-earlier records. qargi adds the rule that a fail is final: the same tree, parent and checks are not run again.
+earlier records. qargi adds the rule that a fail is final: in one ledger, the same tree, parent and checks are not run again.
 
 - A check record is not SLSA provenance. Nothing is built and no artifact is named. It does not describe a build platform,
   and qargi claims no SLSA level for a project that uses it.

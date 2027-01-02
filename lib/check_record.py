@@ -1595,8 +1595,8 @@ class Ledger:
                 raise LedgerError('the record %s cannot be read (%s), and nothing is written in the ledger until this is cleared. Make the file readable, or bring '
                                   'back the exact file: from a backup, from another machine, or from refs/check-record/2/%s of the remote if it was pushed. '
                                   'Never delete it: it can be a fail. Only if there is no copy anywhere: put the whole directory %s aside, never delete it, and '
-                                  'the next run starts a new ledger. That has a cost: fails recorded only in the old one are forgotten, so content that failed '
-                                  'there can be tested again and pass%s'
+                                  'the next run starts a new ledger. That has a cost: this machine then forgets every fail of the old one, a pushed one too, so '
+                                  'content that failed there can be tested again and pass%s'
                                   % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1], ascii(self.base)[1:-1], WAY_ON))
             recs.append((rel, rec.obj['ledger_seq'], rec.obj['ledger_prev'], rec.sha))
         head = self.head()

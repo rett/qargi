@@ -55,7 +55,7 @@ To read a record: `jq '.payload | @base64d | fromjson' RECORD.json`.
 ## How records are used
 
 - A run writes a `pending` record before the first check and a `pass` or `fail` record at its end. When it breaks off before the first check, it ends with `aborted`, which is no verdict.
-- A fail is final: the same content on the same base is not tested again with the same checks, and no option passes over it.
+- A fail is final: in the ledger that holds it, the same content on the same base and run environment is not tested again with the same checks, and no option passes over it. A CI refuses that content, on that base and run environment, once the fail is on the remote.
 - The records lie in a directory, the **ledger**. They can be shared through the git remote, under `refs/check-record/2/TREE`.
 - A CI accepts a commit only after it has looked at all records of its tree. One file never decides: the signature of a `fail` is as good as that of a `pass`, and one file does not show that another is missing.
 
@@ -75,7 +75,7 @@ Whether a commit may land takes the rules of [Runs, ledger and CI, section 11](l
 - Anyone who can push to the remote can block a commit with a wrong record, and can rewrite the record refs. They cannot get a commit accepted with a record that no listed key signed.
 - A fail can go unnoticed when it is taken away together with every record that names it, as long as a pass is left that does not descend from it.
 - Two machines that test the same content on the same base without knowing of each other can block it. A new commit with other content is the way on.
-- A damaged record of which no copy exists keeps its ledger closed until a person puts the whole ledger aside. [When a record is damaged](../../flow/gate.md#when-a-record-is-damaged) says how, and what that costs.
+- A damaged record of which no copy exists keeps its ledger closed until a person puts its whole `check-record-2` directory aside. [When a record is damaged](../../flow/gate.md#when-a-record-is-damaged) says how, and what that costs.
 
 [Runs, ledger and CI, section 14](ledger-and-ci.md#14-stated-limits) has the whole list.
 
