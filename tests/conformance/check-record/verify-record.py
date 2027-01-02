@@ -21,7 +21,7 @@ unexpected or repeated, whatever the verdict, else 1. With --expect WORD: exit 0
 audit (11.5): checks the ledger chain of LEDGER, the directory that holds check-record-2/. Prints `audit intact N`, or a
 `broken: why` line for each problem and `audit broken N`. Exit 0 intact, 1 broken.
 
-ci (11.4): decides whether commit C may land on T. T is the head of the target branch by the server's own record, never computed from
+ci (11.4): decides whether commit C may land on T, both full object ids. T is the head of the target branch by the server's own record, never computed from
 C. --record-ref is the object id that refs/check-record/2/<tree of C> has on the server, --old-record-ref that of
 refs/check-record/1/<tree of C>, each as one `git ls-remote` for both full names gives it, or `none` when the server answered and does
 not have the ref. Both refs have to be in --repo at these ids, with their whole history. The env and the checks are those that the
@@ -29,11 +29,11 @@ project requires. Prints `reject: why` lines and `ci accepted|rejected verdict=W
 accepted, 1 rejected. The decision holds for C on T with these two ids, and for nothing else. With --digest, a listed signer is taken
 at its word for the steps that ran.
 
-bootstrap (10.4): decides whether C, which adds the first trust set on T, lands on the owner's signature. FILE is an OpenSSH allowed
+bootstrap (10.4): decides whether C, which adds the first trust set on T (both full object ids), lands on the owner's signature. FILE is an OpenSSH allowed
 signers file from outside the repository. Prints `bootstrap accepted signer=P` or `bootstrap rejected: why`. Exit 0 accepted, 1
 rejected.
 
-bootstrap --policy qargi-owner (10.5): the stricter rule of qargi's own repository. C is named by its full id, and P alone may sign.
+bootstrap --policy qargi-owner (10.5): the stricter rule of qargi's own repository. P alone may sign.
 A refusal of the signature is `bootstrap rejected: item 3: policy qargi-owner: CODE: why`; an acceptance names the signer, the key,
 its flags and the sha256 of FILE. PINS lists full commit ids, one on a line: a listed commit needs no signature.
 
@@ -98,6 +98,7 @@ ENVELOPE = re.compile(r'\{"payload":"(%s)","payloadType":"%s","signatures":\[\{"
 SIGNER_LINE = re.compile(r'(\S+) namespaces="%s" ssh-ed25519 (%s)\Z' % (VERSION, B64))
 PROFILE_LINE = re.compile(r'(\S+) (\S+)\Z')
 ORDINARY = ('100644', '100755')
+MODES = ORDINARY + ('120000', '160000', '40000', '040000')     # what the tree of a record ref may hold
 
 
 class Usage(Exception):
@@ -246,6 +247,12 @@ class Repo:
             raise Usage('%s %s is not a commit of %s: fetch it, or give the right id' % (option, ascii(rev), self.path))
         return oid
 
+    def given(self, oid, option):
+        """OID, which has to be the full id of a commit: what a name stands for changes with a tag or a branch that somebody pushes."""
+        if not self.is_oid(oid) or self.resolve(oid, option) != oid:
+            raise Usage('%s takes the full object id of a commit, %d lowercase hex characters, not %s' % (option, self.width, ascii(oid)[:100]))
+        return oid
+
     def ref(self, name):
         """The object id of the ref with exactly this full NAME, or None. (rev-parse would also take refs/heads/NAME for it.)"""
         rc, out, err = self.ask('for-each-ref', '--format=%(objectname) %(refname)', name)
@@ -369,17 +376,21 @@ def files_below(repo, tree, depth):
     return out
 
 
-def zero_directory(repo, trees):
-    """Whether a directory with the all-zero id is anywhere in TREES; BadObject when one of their directories cannot be read."""
-    seen, todo, zero = set(), list(trees), False
+def hidden(repo, trees):
+    """Why TREES can hold files that no reading of them shows, or None; BadObject when one of their directories cannot be read."""
+    seen, todo, why = set(), list(trees), None
     while todo:
         oid = todo.pop()
         if oid not in seen:
             seen.add(oid)
-            below = [o for mode, o in repo.tree(oid).values() if is_dir(mode)]
-            zero = zero or any(map(is_zero, below))
-            todo += [o for o in below if not is_zero(o)]
-    return zero
+            for name, (mode, o) in repo.tree(oid).items():
+                if mode not in MODES:   # git takes 40755 for a directory and reads on below it
+                    why = why or 'its history holds the entry %s with the mode %s' % (ascii(name), mode)
+                elif is_dir(mode) and is_zero(o):
+                    why = why or 'its history holds a directory with the all-zero id'
+                elif is_dir(mode):
+                    todo.append(o)
+    return why
 
 
 ED25519_L = 2 ** 252 + 27742317777372353535851937790883648493
@@ -458,12 +469,20 @@ def checks_digest(file_sha, pins):
     return sha256(canonical({'file_sha256': file_sha, 'pins': [{'name': n, 'sha256': s} for n, s in pins], 'schema': VERSION}))
 
 
-def covered(path, declared):
-    for d in declared:
-        d = d[:-1] if d.endswith('/') else d
-        if path == d or path.startswith(d + '/'):
-            return True
-    return False
+def coverage(declared):
+    """The function that says whether a path is one of DECLARED or lies below one. It looks up only the ancestors that are as long as a
+    declared path: a path can have 500,000 of them."""
+    names = {d[:-1] if d.endswith('/') else d for d in declared}
+    lengths = sorted(set(map(len, names)))
+
+    def covered(path):
+        for n in lengths:
+            if n > len(path):
+                return False
+            if path[n:n + 1] in ('', '/') and path[:n] in names:
+                return True
+        return False
+    return covered
 
 
 def need(good, why):
@@ -586,7 +605,7 @@ def check_statement(st, sha):
     failed = ran.index('fail') if result == 'fail' and 'fail' in ran else None
     if result == 'pass':
         need(set(ran) == {'pass'}, 'a step of a pass did not pass')
-        need(all(covered(x, checks['ignoredPaths']) for x in paths), 'a pass lists an ignored file outside every declared path')
+        need(all(map(coverage(checks['ignoredPaths']), paths)), 'a pass lists an ignored file outside every declared path')
     elif result == 'fail' and not interrupted:
         need(failed is not None and ran == ['pass'] * failed + ['fail'] + ['not-run'] * (len(ran) - failed - 1),
              'the steps of a fail are not some that passed, one that failed and the rest not run')
@@ -1034,9 +1053,8 @@ def cmd_key(a, workdir, say):
 
 def cmd_audit(a, workdir, say):
     root = os.path.join(a.ledger, LEDGER_DIR)
-    for d in (a.ledger, root):
-        if os.path.lexists(d) and not os.path.isdir(d):
-            raise Usage('%s is not a directory' % d)
+    if not os.path.isdir(a.ledger) or os.path.lexists(root) and not os.path.isdir(root):
+        raise Usage('%s is not a directory' % (root if os.path.isdir(a.ledger) else a.ledger))
     broken, recs, at_seq = [], [], {}
     dirs = ['']
     for level in range(4):
@@ -1102,7 +1120,7 @@ def place_of(path):
 
 class Mirror:
     """What a record ref shows: keys {(base, digest, env): {principal: {name: Entry}}}, records {hash: Rec} of all readable files, stray
-    [(path, why)] of the files that do not belong where they are, and first, the hash of the first root or None."""
+    [(path, why)] of the files that do not belong where they are, first, the hash of the first root or None, and hidden."""
 
     def __init__(self, repo, tree, chain):
         self.repo, self.entries, self.ends = repo, {}, {}
@@ -1139,7 +1157,8 @@ class Mirror:
     def first_root(self, chain):
         """Section 11.4, item 8. CHAIN: the first-parent history, oldest first."""
         trees = [self.repo.commit(commit).tree for commit in chain]
-        if zero_directory(self.repo, trees):
+        self.hidden = hidden(self.repo, trees)
+        if self.hidden:
             return None
         for tree in trees:
             added = [oid for mode, oid, path in files_below(self.repo, tree, 5) if not is_dir(mode) and place_of(path)]
@@ -1194,8 +1213,9 @@ def audit_warnings(mirror):
 def old_record(repo, commits, base, env):
     """The path of an old record of BASE and ENV in one of COMMITS (section 9.5), or None. Every tree of the history has to be readable."""
     trees = {repo.commit(commit).tree: commit for commit in sorted(commits)}
-    if zero_directory(repo, trees):
-        raise BadObject('a directory in its history has the all-zero id')
+    why = hidden(repo, trees)
+    if why:
+        raise BadObject(why)
     for top, commit in sorted(trees.items(), key=lambda x: x[1]):
         mode, oid = repo.tree(top).get(base, ('', ''))
         for digest, (m, d) in sorted(repo.tree(oid).items() if is_dir(mode) else ()):
@@ -1256,7 +1276,7 @@ def cmd_ci(a, workdir, say):
     checks = read_checks(a.checks, a.pin) if a.checks else None
     digest = checks.digest if checks else a.digest
     repo = Repo(a.repo, workdir)
-    c, target = repo.resolve(a.commit, '--commit'), repo.resolve(a.target, '--target')
+    c, target = repo.given(a.commit, '--commit'), repo.given(a.target, '--target')
     try:
         tree, parents = repo.commit(c).tree, repo.commit(c).parents
     except BadObject as e:
@@ -1334,7 +1354,7 @@ def judge_mirror(mirror, trust, tree, place, checks, reasons, notes):
     for prev, sha in lost[:5]:
         reasons.append('item 7: the record %s names in treePrev the record %s, which the record ref does not have' % (sha, prev))
     if mirror.first is None:
-        reasons.append('item 8: the record ref has no first root, so no pass of it counts')
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts' + (': ' + mirror.hidden if mirror.hidden else ''))
     notes += ['audit: %s' % w for w in audit_warnings(mirror)[:20]]
     if trust is None:
         return 'none'
@@ -1881,9 +1901,7 @@ def cmd_bootstrap(a, workdir, say):
         raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present '
                     'head of its target branch. Without it nothing says that the signed commit is the only one that lands')
     repo = Repo(a.repo, workdir)
-    c, target = repo.resolve(a.commit, '--commit'), repo.resolve(a.target, '--target')
-    if policy and c != a.commit:
-        raise Usage('--policy %s takes the full object id of the commit, not %r' % (OWNER_POLICY, a.commit))
+    c, target = repo.given(a.commit, '--commit'), repo.given(a.target, '--target')
     limit = OW_MAX_FILE if policy else MAX_SMALL
     owner = read_file(a.owner_signers, limit, 'the owner signers file')
     if len(owner) > limit and not policy:

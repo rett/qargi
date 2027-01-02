@@ -5,7 +5,7 @@ of the ledger document (sections 9.5, 10 and 11). The records are built here fro
 git or ssh-keygen. `bootstrap --policy qargi-owner` is compared with lib/owner_sig.py, which this test imports and the verifier does not.
 Run: python3 tests/test_check_record_verifier.py"""
 import hermetic  # first: scrubs the caller's environment
-import base64, contextlib, copy, datetime, fcntl, glob, hashlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
+import base64, contextlib, copy, datetime, fcntl, glob, hashlib, importlib.util, io, json, os, random, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 import owner_sig_harness as H
 
@@ -854,6 +854,31 @@ class Form(unittest.TestCase):
             self.assertIn('TEST ONLY', f.read())
 
 
+class Coverage(unittest.TestCase):
+    """Which ignored files a declared path covers (ledger document, 6.4)."""
+
+    def test_the_definition(self):
+        rng = random.Random(1)
+        seen = set()
+        for _ in range(20000):
+            def path():
+                return ''.join(rng.choice('ab/') for _ in range(rng.randint(0, 7)))
+            declared, x = [path() for _ in range(rng.randint(0, 4))], path()
+            names = [d[:-1] if d.endswith('/') else d for d in declared]
+            want = any(x == d or x.startswith(d + '/') for d in names)
+            seen.add(want)
+            self.assertEqual(V.coverage(declared)(x), want, (declared, x))
+        self.assertEqual(seen, {True, False})
+
+    def test_the_cost(self):
+        """The most that one statement can hold: many paths of each kind, and one with 250,000 ancestors."""
+        start = time.process_time()
+        covered = V.coverage(['a'] * 80000 + ['z'])
+        self.assertTrue(all(covered('z/%05d' % n) for n in range(4000)))
+        self.assertFalse(V.coverage(['b' * 499999])('a/' * 250000 + 'a'))
+        self.assertLess(time.process_time() - start, 5)
+
+
 class TrustSet(unittest.TestCase):
     def setUp(self):
         self.w = World(self)
@@ -1160,6 +1185,22 @@ class Invalid(unittest.TestCase):
         os.unlink(os.path.join(self.dir, '0000.pending.json'))
         self.assertInvalid('prev names no valid record')
 
+    def test_the_order_of_the_parents(self):
+        """Three parents, the last two exchanged: against the commit, and along the chain where the commit is not there."""
+        repo = self.w.repo
+        said, other = [repo.b0, repo.r0, repo.s1], [repo.b0, repo.s1, repo.r0]
+        merge = repo.commit(dict(repo.b0_files, **{'a.txt': b'a\n'}), said, 'three parents')
+        for commit, final, why in ((merge, said, None), (merge, other, 'the parents of its commit are not parents'), ('f' * 40, said, None),
+                                   ('f' * 40, other, 'parents is not that of the pending record')):
+            with self.subTest((commit, final)):
+                w = World(self)
+                w.repo.commit(dict(repo.b0_files, **{'a.txt': b'a\n'}), said, 'three parents')
+                w.run('pass', commit=commit, key=w.key(), parents=said, edit=lambda p: p.update(parents=final))
+                word, _, out = w.verdict()
+                self.assertEqual(word, 'invalid' if why else 'pass', out)
+                if why:
+                    self.assertIn(why, out)
+
     def test_the_signer_of_a_run(self):
         """Two listed signers cannot share a run."""
         def edit(st):
@@ -1313,6 +1354,11 @@ class Audit(unittest.TestCase):
             f.write(text)
 
     def test_intact(self):
+        for path in (self.w.ledger_dir, os.path.join(self.w.tmp, 'x', 'y')):
+            rc, out, err = verify('audit', path)
+            self.assertEqual((rc, out), (2, ''))
+            self.assertIn('%s is not a directory' % path, err)
+        os.mkdir(self.w.ledger_dir)
         self.assertEqual(self.audit(), 'audit intact 0\n')
         self.w.run('pass')
         self.w.run('aborted', commit=self.s2)
@@ -1506,6 +1552,12 @@ class CI(CIBase):
         self.rejected('item 2', target=self.repo.r0)
         root = self.repo.commit(dict(self.repo.b0_files, **{'a.txt': b'a\n'}), [], 'a root commit')
         self.rejected('item 2: the first parent of the commit, root', commit=root)
+        x = self.repo.commit(dict(self.repo.b0_files, **{'x.txt': b'never gated\n'}), [self.repo.r0], 'X, not on the branch')
+        self.use(self.w, self.repo.commit(dict(self.repo.b0_files, **{'y.txt': b'y\n'}), [x, self.repo.b0], 'the target is the second parent'))
+        self.w.run('pass', commit=self.c)
+        self.push(self.la)
+        self.rejected('item 2: the first parent of the commit, ' + x)
+        self.accepted(target=x)
 
     def test_a_signer_that_the_push_brings(self):
         """C2 is gated by a key that its parent C1 adds: the server's head decides, not the parent."""
@@ -1609,14 +1661,16 @@ class CI(CIBase):
         self.rejected('item 6', word='pass')
 
     def test_item8_no_first_root(self):
-        """Two roots in the first commit, no root there, a file that is not readable alone there, and the same pass alone in it."""
+        """Two roots in the first commit, no root there, a file that is not readable alone there, one with the all-zero id beside the
+        root, and the same pass alone in it."""
         self.w.run('pass')
         self.w.run('pass', ledger=self.lb, checks=FALSE_TRUE)
         self.push(self.la, self.lb)
         self.rejected('item 8: the record ref has no first root', word='invalid')
         good = {p: d for p, d in self.files.items() if A in p}
         path = next(p for p in good if 'pending' in p)
-        for first in ({p: d for p, d in good.items() if p != path}, {path: b'{}'}, {path: ('160000', self.repo.s1)}):
+        for first in ({p: d for p, d in good.items() if p != path}, {path: b'{}'}, {path: ('160000', self.repo.s1)},
+                      dict(good, **{path.replace('0000.pending', '0007.fail'): ('100644', '0' * 40)})):
             with self.subTest(sorted(first)):
                 self.files, self.tip = first, None
                 self.push()
@@ -1725,6 +1779,27 @@ class CI(CIBase):
                 self.push(self.la)
                 self.rejected('item 8: the record ref has no first root')
 
+    def test_an_entry_with_another_mode_in_the_history(self):
+        """git reads on below a directory 40755, so a record there came first."""
+        self.w.run('pass')
+        tree = self.repo.tree({'0000.pending.json': b'x'})
+        for path, entry in (('x', ('40755', tree)), ('x', ('40700', tree)), ('a/b/c/d/e/f', ('100664', self.repo.blob(b'x'))), ('x', ('40755', '0' * 40))):
+            with self.subTest((path, entry)):
+                self.files, self.tip = {path: entry}, None
+                self.push()
+                self.files = {}
+                self.push(self.la)
+                self.rejected('item 8: the record ref has no first root', 'with the mode ' + entry[0])
+
+    def test_an_entry_with_another_mode_in_the_commit(self):
+        """An old project can hold 100664, which git reads as 100644: that is no matter of the records."""
+        x = self.repo.blob(b'x')
+        base = self.repo.commit(dict(self.repo.b0_files, **{'old.sh': ('100664', x)}), [self.repo.r0], 'an old mode')
+        self.use(self.w, self.repo.commit(dict(self.repo.b0_files, **{'old.sh': ('100664', x), 'd': ('40755', self.repo.tree({'x': b'x'}))}), [base], 'C'))
+        self.w.run('pass', commit=self.c)
+        self.push(self.la)
+        self.accepted(target=base)
+
     def test_item10_a_merge_in_the_record_ref(self):
         self.w.run('pass')
         first = self.push(self.la)
@@ -1807,6 +1882,17 @@ class Refs(CIBase):
         self.undecided('not both', checks=self.w.checks_file)
         self.undecided('is not a commit', target='e' * 40)
         self.undecided('is not a commit', commit='e' * 40)
+
+    def test_names_for_the_two_commits(self):
+        """A tag that somebody pushes wins over the branch of its name, so the verifier takes ids only."""
+        self.accepted()
+        for option, oid in (('target', self.repo.b0), ('commit', self.c)):
+            self.repo.ref('refs/heads/x', oid)
+            tag = git(self.repo.path, 'hash-object', '-t', 'tag', '-w', '--stdin',
+                      data=('object %s\ntype commit\ntag x\ntagger T <t@example.invalid> %s\n\nx\n' % (oid, DATE)).encode())
+            for bad in ('x', 'refs/heads/x', oid[:39], oid.upper(), oid + '^0', oid + '0' * 24, tag):
+                with self.subTest((option, bad)):
+                    self.undecided('--%s takes the full object id' % option, **{option: bad})
         for bad in ('0' * 63, 'A' * 64, '0' * 65):
             self.undecided('--digest is not 64', digest=bad)
         for bad in ('..', 'a/b', 'a' * 65):
@@ -1961,6 +2047,21 @@ class OldRecords(CIBase):
             with self.subTest(path):
                 self.old({path: entry}, {})
                 self.rejected('item 12', 'cannot be read whole', word='pass')
+
+    def test_directories_with_another_mode(self):
+        """git takes 40755 and 40700 for directories and lists what is below; 040000 is a directory for the verifier too."""
+        names = [self.repo.b0, '1' * 64, 'none', A]
+        for at in range(4):
+            for mode in ('40755', '40700', '040000'):
+                with self.subTest((at, mode)):
+                    tree = self.repo.tree({'0001.fail.json': b'x'})
+                    for n in (3, 2, 1, 0):
+                        tree = self.repo.raw_tree([(mode if n == at else '40000', names[n], tree)])
+                    old = self.repo.commit_tree(tree, [], 'old')
+                    self.repo.ref(REF1 + self.tree, self.repo.commit_tree(self.repo.tree({}), [old], 'on top'))
+                    self.rejected('item 12', 'has a record of version 1' if mode == '040000' else 'with the mode ' + mode, word='pass')
+        self.old({'elsewhere': ('100664', self.repo.blob(b'x'))})
+        self.rejected('item 12', 'with the mode 100664', word='pass')
 
     def test_a_bomb_of_trees(self):
         """Each level names the one below ten times: 10^30 paths, thirty trees."""
@@ -2190,7 +2291,13 @@ class Bootstrap(unittest.TestCase):
         for target in (r.r0, r2, c):
             self.refused("item 1: the commit's one parent %s is not the target %s" % (r1, target), c, target=target)
         self.assertEqual(self.boot(c, target=r1)[0], 0)
-        for extra, says in (([], '--target is missing'), (['--target', ''], '--target is missing'), (['--target', 'nowhere'], 'is not a commit')):
+        r.ref('refs/heads/r1', r1)
+        r.ref('refs/heads/c', c)
+        rc, out, err = verify('bootstrap', '--repo', r.path, '--commit', 'refs/heads/c', '--target', r1, '--owner-signers', self.owner_signers)
+        self.assertEqual((rc, out), (2, ''), err)
+        self.assertIn('--commit takes the full object id', err)
+        for extra, says in (([], '--target is missing'), (['--target', ''], '--target is missing'), (['--target', 'nowhere'], 'takes the full object id'),
+                            (['--target', 'refs/heads/r1'], '--target takes the full object id'), (['--target', r1[:39]], 'takes the full object id')):
             rc, out, err = verify('bootstrap', '--repo', r.path, '--commit', c, '--owner-signers', self.owner_signers, *extra)
             self.assertEqual((rc, out), (2, ''), err)
             self.assertIn(says, err)
