@@ -298,7 +298,7 @@ COMMANDS = {
         "usage": [],
         "global_opts": False,
         "opts": [opt("--commands", "print the commands the newest first task ran, in their order; the output of each is in the directory log/ beside them"),
-                 opt("--verify-lines", "print the three commands that check the signed record of the newest first task with ssh-keygen and a program that shares no code with qargi"),
+                 opt("--verify-lines", "print the five commands that check the signed record of the newest first task with ssh-keygen and a program that shares no code with qargi"),
                  opt("--clean", "remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named")],
         "examples": ["qargi try", "qargi try --commands", "qargi try --verify-lines", "qargi try --clean"],
     },
@@ -1160,7 +1160,7 @@ COMMANDS = {
     },
     "gate": {
         "global_opts": False,  # the command refuses --json: help and completion do not offer the global options
-        "summary": "Run declared checks on one exact tree and keep a signed record (check-record/1)",
+        "summary": "Run declared checks on one exact tree and keep a signed record (check-record/2)",
         "desc": ("A gate runs the steps of a checks file on one exact tree and writes a signed record of the result. The key of a record is (tree, base, checks digest, env): "
                  "the subject's tree, its first parent, the sha256 of the checks file and the pins, and the env id. A pass counts only for that key; the first failed step stops "
                  "the run; a fail is final (no verb or option clears it: a change to the tree, or another base, makes another key); no option forces, skips, retries or overrides. "
@@ -1171,9 +1171,9 @@ COMMANDS = {
                  "The key is --key, else CHECK_RECORD_KEY, else CONF/credentials/marshal_ed25519 (the marshal's key: qargi gate key prints its signers line); "
                  "the profiles are in --profiles, else CHECK_RECORD_PROFILES, else CONF/check-record/profiles. "
                  "Exit 0 pass (merged), 1 any other word (fail, busy, none, invalid, refused, error, mismatch), 2 a wrong call or configuration, with nothing written and no status line; "
-                 "on exit 0 or 1 the last line of standard output is 'check-record/1 WORD tree=T base=B|root digest=D env=E'. "
+                 "on exit 0 or 1 the last line of standard output is 'check-record/2 WORD tree=T base=B|root digest=D env=E'. "
                  "It takes no --json. run, merge, gc-subjects and key are the lead's (they sign with the lead's key or change its records): a member's guard refuses them; check only reads. "
-                 "The command line is the one of the check-record/1 spec, so any implementation runs the conformance suite in tests/conformance/check-record."),
+                 "The command line is the one of the check-record/2 spec, so any implementation runs the conformance suite in tests/conformance/check-record."),
         "scripts": ["gate.py"],
         "verbs": {
             "run": verb("Run the checks on one commit's tree and record the result, unless its key already has a verdict", [],
@@ -1186,10 +1186,11 @@ COMMANDS = {
                          opt("--env", "the env id of the key, listed in .check-record/envs (default none)", "ID"),
                          opt("--sandbox", "the sandbox profile, listed in .check-record/sandbox_profiles (default default; none runs unsandboxed and is never accepted by CI)", "ID"),
                          opt("--profiles", "the directory of the profile files ID.json (default CHECK_RECORD_PROFILES, else CONF/check-record/profiles)", "DIR", "dir"),
-                         opt("--remote", "fetch the record ref refs/check-record/1/TREE from this remote first, and push the records to it afterwards (fast-forward only)", "REMOTE"),
+                         opt("--remote", "fetch the record ref refs/check-record/2/TREE from this remote first (and the one of version 1, to look for its records), and push the records to it afterwards (fast-forward only)", "REMOTE"),
                          opt("--private-root", "where the run's private directory is made (default CHECK_RECORD_TMP, else TMPDIR, else /tmp)", "DIR", "dir")],
                         desc=("The order of a run: the private copies of the checks and pins are made and hashed once; the configuration is checked (exit 2 on any problem, nothing written); "
-                              "the key's lock is taken (busy when another run holds it); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
+                              "the key's lock is taken (busy when another run holds it); a record of version 1 for the same tree, base and env, in the ledger or in the history of "
+                              "refs/check-record/1/TREE on the remote, is refused whatever its result is (exit 1, nothing run); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
                               "that died gets its interrupted fail, exit 1); with --remote, a record of another commit that this one does not contain, under the same tree, base and env, in the record ref or in the ledger, "
                               "is refused (exit 1, nothing run); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
                               "private clone is made and checked clean, and the steps run in file order. After each step the gate checks for left processes, a changed working tree, "
@@ -1208,6 +1209,7 @@ COMMANDS = {
                            opt("--private-root", "where the private copies are made while the digest is computed", "DIR", "dir")],
                           desc=("The verdict, in this order: fail when a valid fail record is there (whatever else is); invalid when a record is not valid; busy when a run holds the key's lock; "
                                 "fail for the pending record of a run that died; pass for a valid signed pass; none when there is no record or the last is aborted. "
+                                "Before all of them, refused when the ledger has a record of version 1 for the same tree, base and env. "
                                 "It verifies every record (canonical form, fields, chain, signature against the trusted allowed signers, profile and env on the allowlists, the subject and "
                                 "the digest). It writes nothing: no record, no lock file, no directory. Open to a member."),
                           examples=["qargi gate check --repo . --commit HEAD --checks checks.txt"]),
@@ -1220,12 +1222,12 @@ COMMANDS = {
                            opt("--trust", "a directory with the three trust files", "DIR", "dir"), opt("--env", "the env id of the key (default none)", "ID"),
                            opt("--sandbox", "the sandbox profile (default default)", "ID"), opt("--profiles", "the directory of the profile files", "DIR", "dir"),
                            opt("--remote", "the remote of the record refs", "REMOTE"), opt("--private-root", "where the private directory is made", "DIR", "dir")],
-                          desc=("The merge flow of the check-record/1 spec. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
+                          desc=("The merge flow of the check-record/2 spec. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
                                 "git configuration, tests it as run does, and starts the merger after --, which moves the target to that commit. The merger must hold {expect-commit} "
                                 "(replaced with the tested commit) and {expect-base} (with the head of the target it was made on); it builds no merge, moves the target with a "
                                 "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
                                 "merge that did not land can be called again. It is refused when a fail of the same tree, base and env stands under any checks digest, "
-                                "when a record of them names another commit, or when a branch moved. With --remote the gate pushes the records and asks what CI will say before the merger "
+                                "when there is a record of version 1 for them, when a record of them names another commit, or when a branch moved. With --remote the gate pushes the records and asks what CI will say before the merger "
                                 "starts: CI accepts no pass under the profile none. Records that would only make CI refuse a commit that it accepts already are held back and named. A wrong call or configuration is exit 2 with nothing made. The word is merged "
                                 "(exit 0) when the target then is the tested commit; otherwise refused, error, the gate's verdict, or mismatch when the target holds something else "
                                 "(exit 1). After a signal while the merger runs, look at the target: it may have moved."),
@@ -1234,11 +1236,11 @@ COMMANDS = {
                                 [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],
                                 desc=("A run keeps refs/check-record/subject/RUN in the repository while it runs, so a prune cannot take its subject; a run that died leaves it. This removes "
                                       "each such ref whose run has an ending record (pass, fail or aborted, an interrupted fail included) in the ledger, with a compare-and-swap; every other "
-                                      "ref is kept and reported. The last line is 'check-record/1 gc-subjects removed=N kept=M'; exit 1 when a delete failed."),
+                                      "ref is kept and reported. The last line is 'check-record/2 gc-subjects removed=N kept=M'; exit 1 when a delete failed."),
                                 examples=["qargi gate gc-subjects --repo ."]),
             "key": verb("Print the signing key's path, its principal and its allowed_signers line", [],
                         [opt("--key", "the key (default CHECK_RECORD_KEY, else CONF/credentials/marshal_ed25519)", "FILE", "file")],
-                        desc=("Three lines: 'key PATH', 'principal NAME' and the line to add to .check-record/allowed_signers (namespaces=\"check-record/1\"). The key must be an ed25519 "
+                        desc=("Three lines: 'key PATH', 'principal NAME' and the line to add to .check-record/allowed_signers (namespaces=\"check-record/2\"). The key must be an ed25519 "
                               "key with no passphrase, mode 600 and not a symlink; another tool can be given the path. qargi marshal key init makes the marshal's key."),
                         examples=["qargi gate key"]),
         },

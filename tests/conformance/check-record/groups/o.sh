@@ -15,10 +15,10 @@ o_setup_k() {
   TREE_SK=$(treeof "$SK")
 }
 # They fail when the file or the field is missing, so that two missing records never compare equal.
-o_field() { [ -f "$1" ] || fail "$1: missing"; jget "$1" "$2" || fail "$1: no field $2"; }
-o_sha() { [ -f "$1" ] || fail "$1: missing"; sha256_file "$1"; }
+o_field() { [ -f "$1" ] || fail "$1: missing"; rget "$1" "$2" || fail "$1: no field $2"; }
+o_sha() { [ -f "$1" ] || fail "$1: missing"; rhash "$1"; }
 
-o_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/1/$1^{commit}" 2>/dev/null || :; }
+o_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/2/$1^{commit}" 2>/dev/null || :; }
 
 o_files() {
   local t; t=$(o_tip "$1")
@@ -33,26 +33,24 @@ o_gate_said() {
   done
   return 0
 }
-# TREE PREFIX KEYDIR NAME...: exactly these files and their .sig, byte-equal to KEYDIR
+# TREE PREFIX KEYDIR NAME...: exactly these files, byte-equal to KEYDIR
 o_expect_mirror() {
-  local tree=$1 prefix=$2 kd=$3 tip n f p got want; shift 3
+  local tree=$1 prefix=$2 kd=$3 tip n p got want; shift 3
   tip=$(o_tip "$tree")
-  [ -n "$tip" ] || fail "rem.git has no refs/check-record/1/$tree; the gate said: $(o_gate_said)"
-  want=$(for n in "$@"; do printf '%s/%s\n%s/%s.sig\n' "$prefix" "$n" "$prefix" "$n"; done | LC_ALL=C sort)
+  [ -n "$tip" ] || fail "rem.git has no refs/check-record/2/$tree; the gate said: $(o_gate_said)"
+  want=$(for n in "$@"; do printf '%s/%s\n' "$prefix" "$n"; done | LC_ALL=C sort)
   got=$(o_files "$tree" | while IFS= read -r p; do case $p in "$prefix"/*) printf '%s\n' "$p" ;; esac; done)
   [ "$got" = "$want" ] || fail "the mirror under $prefix holds [$(printf '%s' "$got" | tr '\n' ' ')], wanted [$(printf '%s' "$want" | tr '\n' ' ')]; the gate said: $(o_gate_said)"
   for n in "$@"; do
-    for f in "$n" "$n.sig"; do
-      cr_git -C "$REM" cat-file blob "$tip:$prefix/$f" > "$FX/o-blob" || fail "cannot read $prefix/$f from rem.git"
-      cmp -s "$FX/o-blob" "$kd/$f" || fail "the mirror's $prefix/$f is not byte-equal to the ledger's $kd/$f"
-    done
+    cr_git -C "$REM" cat-file blob "$tip:$prefix/$n" > "$FX/o-blob" || fail "cannot read $prefix/$n from rem.git"
+    cmp -s "$FX/o-blob" "$kd/$n" || fail "the mirror's $prefix/$n is not byte-equal to the ledger's $kd/$n"
   done
 }
 
 o_dump() {
   local tip meta path
   tip=$(o_tip "$1")
-  [ -n "$tip" ] || fail "rem.git has no refs/check-record/1/$1"
+  [ -n "$tip" ] || fail "rem.git has no refs/check-record/2/$1"
   rm -rf "$2" && mkdir -p "$2" || fail "cannot make $2"
   while IFS=$'\t' read -r meta path; do
     mkdir -p "$2/$(dirname "$path")" && cr_git -C "$REM" cat-file blob "${meta##* }" > "$2/$path" || fail "cannot read $path from rem.git"
@@ -61,33 +59,34 @@ o_dump() {
 
 o_has_record() {
   o_dump "$1" "$FX/o-mirror"
-  find "$FX/o-mirror" -type f -name '*.json' -exec sha256sum {} + | cut -d' ' -f1 | grep -qx "$2"
+  find "$FX/o-mirror" -type f -name '*.json' -exec python3 -IB "$CR_DIR/record.py" hash {} \; | grep -qx "$2"
 }
 
 o_tree_prev_closed() {
   local why
   o_dump "$1" "$FX/o-mirror"
-  why=$(python3 -I -c '
-import hashlib, json, os, sys
+  why=$(python3 -IB -c '
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import record
 recs = {}
 for root, _, files in os.walk(sys.argv[1]):
     for f in files:
         if f.endswith(".json"):
-            data = open(os.path.join(root, f), "rb").read()
-            recs[hashlib.sha256(data).hexdigest()] = data
+            s, h = record.load(os.path.join(root, f))
+            recs[h] = s["predicate"]["treePrev"]
 bad = []
-for sha, data in sorted(recs.items()):
-    tp = json.loads(data).get("tree_prev")
+for sha, tp in sorted(recs.items()):
     if tp is not None and tp not in recs:
         bad.append("%s names %s" % (sha, tp))
 print("; ".join(bad))
 sys.exit(1 if bad else 0)
-' "$FX/o-mirror" 2>&1) || fail "a tree_prev of the mirror names a record that is not in it: $why"
+' "$FX/o-mirror" "$CR_DIR" 2>&1) || fail "a treePrev of the mirror names a record that is not in it: $why"
 }
 # The tip gets a child commit with the change; the ref is moved with a compare-and-swap, tried again when a push lands in between.
 o_ref_edit() {
   local tree=$1 mode=$2 ref tip new t n meta path p keep; shift 2
-  ref=refs/check-record/1/$tree
+  ref=refs/check-record/2/$tree
   for n in 1 2 3 4 5; do
     tip=$(o_tip "$tree")
     [ -n "$tip" ] || fail "rem.git has no $ref to rewrite"
@@ -101,7 +100,7 @@ o_ref_edit() {
         move) case $path in "$1"*) path=$2${path#"$1"} ;; esac ;;
         link) [ "$path" != "$1" ] || meta="120000 ${meta#* }" ;;
         gitlink) [ "$path" != "$1" ] || meta="160000 commit $SK" ;;
-        put) [ "$path" != "$1" ] || meta="100644 blob $(printf %s "$2" | cr_git -C "$REM" hash-object -w --stdin)" ;;
+        put) [ "$path" != "$1" ] || meta="100644 blob $(cr_git -C "$REM" hash-object -w "$2")" ;;
       esac
       printf '%s\t%s\n' "$meta" "$path" >> "$FX/o-entries"
     done < <(cr_git -C "$REM" ls-tree -r "$tip")
@@ -122,8 +121,8 @@ o_ref_plant() {
     GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" read-tree --empty &&
     GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$blob,$2" &&
     t=$(GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" write-tree) &&
-    c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $1") &&
-    cr_git -C "$REM" update-ref "refs/check-record/1/$1" "$c" || fail "cannot plant refs/check-record/1/$1 in rem.git"
+    c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/2 $1") &&
+    cr_git -C "$REM" update-ref "refs/check-record/2/$1" "$c" || fail "cannot plant refs/check-record/2/$1 in rem.git"
   printf '%s\n' "$c"
 }
 # while held, a push waits in the pre-receive hook (40 s at most) and a fetch does not: two runs can both fetch before either push lands
@@ -145,14 +144,14 @@ o_ci() {
     i=$((i + 1))
     cr_git -C "$REPO" -c core.hooksPath=/dev/null push -q "$ci" "$x:refs/ci/$i" || fail "cannot give $x to the CI repository"
   done
-  cr_git -C "$ci" fetch -q "$REM" '+refs/check-record/1/*:refs/check-record/1/*' || fail "CI cannot fetch the record refs of rem.git"
+  cr_ci_fetch "$ci" || fail "CI cannot fetch the record refs of rem.git"
   o_decide "$c" "$t" "$d" "$e"
 }
 # in the CI repository that the last o_ci made
 o_decide() {
   local re
   CI_OUT=$FX/ci.out.$RANDOM$RANDOM
-  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$1" --target "$2" --digest "$3" --env "$4" --require-objects >"$CI_OUT" 2>&1 </dev/null
+  cr_ci "$FX/ci.git" "$1" --target "$2" --digest "$3" --env "$4" >"$CI_OUT"
   CI_RC=$?
   [ "$CI_RC" != 2 ] || fail "the CI verifier could not decide (exit 2, a usage error): $(cr_tail "$CI_OUT")"
   CI_LINE=$(grep '^ci \(accepted\|rejected\) ' "$CI_OUT" | tail -n 1)
@@ -190,7 +189,7 @@ fx_O01() {
   expect_status 0 pass
   k=$(keydir "$TREE_S1" "$B0" "$d" none)
   o_expect_mirror "$TREE_S1" "$B0/$d/none/$PA" "$k" 0000.pending.json 0001.pass.json
-  expect_eq "$(o_files "$TREE_S1" | wc -l | tr -d ' ')" 4 "the number of files in the mirror"
+  expect_eq "$(o_files "$TREE_S1" | wc -l | tr -d ' ')" 2 "the number of files in the mirror"
 }
 
 fx_O02() {
@@ -201,8 +200,8 @@ fx_O02() {
   mkchecks 'a true\n'
   gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
-  [ -n "$(o_tip "$TREE_S1")" ] || fail "rem.git has no refs/check-record/1/$TREE_S1"
-  want=$(printf '%s\nrefs/check-record/1/%s %s\n' "$rem_before" "$TREE_S1" "$(o_tip "$TREE_S1")" | LC_ALL=C sort)
+  [ -n "$(o_tip "$TREE_S1")" ] || fail "rem.git has no refs/check-record/2/$TREE_S1"
+  want=$(printf '%s\nrefs/check-record/2/%s %s\n' "$rem_before" "$TREE_S1" "$(o_tip "$TREE_S1")" | LC_ALL=C sort)
   expect_eq "$(cr_git -C "$REM" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" "$want" "the refs of rem.git"
   expect_eq "$(o_other_refs "$REPO")" "$repo_before" "the real repository's refs outside refs/check-record/"
 }
@@ -226,7 +225,7 @@ fx_O03() {
   done < <(cr_git -C "$REM" rev-list --parents "$tip1..$tip2")
   o_expect_mirror "$TREE_SK" "$BK/$d/none/$PB" "$kb" 0000.pending.json 0001.pass.json
   o_expect_mirror "$TREE_SK" "$BK/$d/none/$PA" "$ka" 0000.pending.json 0001.pass.json
-  expect_eq "$(o_field "$ka/0000.pending.json" /tree_prev)" "$(o_sha "$kb/0001.pass.json")" "A's /tree_prev (B's latest record)"
+  expect_eq "$(o_field "$ka/0000.pending.json" /treePrev)" "$(o_sha "$kb/0001.pass.json")" "A's /treePrev (B's latest record)"
 }
 
 # never a force: the ref holds other bytes at the path of 0001.pass.json
@@ -247,7 +246,6 @@ fx_O04() {
   expect_file "$k/0000.pending.json"; expect_file "$k/0001.pass.json"
 }
 
-# a push failure changes neither the word nor the exit code of the run
 fx_O05() {
   local d k
   o_setup
@@ -256,7 +254,7 @@ fx_O05() {
   k=$(keydir "$TREE_S1" "$B0" "$d" none)
   gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
-  expect_eq "$STATUS" "check-record/1 pass tree=$TREE_S1 base=$B0 digest=$d env=none" "the status line"
+  expect_eq "$STATUS" "check-record/2 pass tree=$TREE_S1 base=$B0 digest=$d env=none" "the status line"
   [ -s "$ERR" ] || fail "stderr does not report the failed push"
   expect_file "$k/0000.pending.json"; expect_file "$k/0001.pass.json"
   [ -z "$(o_tip "$TREE_S1")" ] || fail "rem.git holds a record ref although it rejects every push"
@@ -272,7 +270,6 @@ fx_O06() {
   o_expect_mirror "$TREE_S1" "$B0/$d/none/$PA" "$k" 0000.pending.json 0001.fail.json
 }
 
-# an aborted record is pushed too
 fx_O07() {
   local d k
   o_setup
@@ -358,10 +355,10 @@ fx_O13() {
   kda=$(keydir "$TREE_S1" "$B0" "$da" none)
   gate_bg a run --commit "$S1" --checks "$ca" --remote "$REM"
   # HEAD last (spec 9.2): a ledger with a record and no HEAD, left by a kill before that, is invalid for every later run
-  wait_until 30 grep -qs "/$da/none/0000.pending.json\$" "$L/check-record-1/HEAD" || fail "HEAD of the ledger does not name the pending record of digest A"
+  wait_until 30 grep -qs "/$da/none/0000.pending.json\$" "$L/check-record-2/HEAD" || fail "HEAD of the ledger does not name the pending record of digest A"
   kill -9 "$BG_PID" 2>/dev/null
   gate_wait a
-  expect_eq "$(ledger_files | grep "/$da/" | tr '\n' ' ')" "$TREE_S1/$B0/$da/none/0000.pending.json $TREE_S1/$B0/$da/none/0000.pending.json.sig " "digest A's records after the kill"
+  expect_eq "$(ledger_files | grep "/$da/" | tr '\n' ' ')" "$TREE_S1/$B0/$da/none/0000.pending.json " "digest A's records after the kill"
   gate run --commit "$S1" --checks "$cb" --remote "$REM"
   expect_status 0 pass
   o_expect_mirror "$TREE_S1" "$B0/$da/none/$PA" "$kda" 0000.pending.json
@@ -397,7 +394,7 @@ fx_O15() {
   [ -z "$(ledger_files)" ] || fail "A's ledger holds records before A's run"
   gate run --commit "$SK" --checks "$ca" --remote "$REM"
   expect_status 0 pass
-  expect_eq "$(o_field "$ka/0000.pending.json" /tree_prev)" "$(o_sha "$kb/0001.pass.json")" "A's /tree_prev (B's pass, fetched)"
+  expect_eq "$(o_field "$ka/0000.pending.json" /treePrev)" "$(o_sha "$kb/0001.pass.json")" "A's /treePrev (B's pass, fetched)"
   o_ci "$SK" "$BK" "$da"
   o_expect_ci accepted pass
 }
@@ -428,9 +425,9 @@ fx_O17() {
   expect_status 1 fail
   gate_bg b run --commit "$SK" --checks "$cb" --ledger "$L2" --key "$KEY2" --remote "$REM"
   wait_for "$kb/0000.pending.json" 30 || fail "B's pending record did not appear"
-  tp=$(o_field "$kb/0000.pending.json" /tree_prev)
-  expect_eq "$tp" "$(o_sha "$ka/0001.fail.json")" "B's /tree_prev (A's fail, fetched at B's start)"
-  o_ref_edit "$TREE_SK" drop "$p/0001.fail.json" "$p/0001.fail.json.sig"
+  tp=$(o_field "$kb/0000.pending.json" /treePrev)
+  expect_eq "$tp" "$(o_sha "$ka/0001.fail.json")" "B's /treePrev (A's fail, fetched at B's start)"
+  o_ref_edit "$TREE_SK" drop "$p/0001.fail.json"
   gate_wait b
   expect_status 0 pass
   o_has_record "$TREE_SK" "$(o_sha "$kb/0001.pass.json")" || fail "B's pass was not pushed"
@@ -447,10 +444,10 @@ fx_O18() {
   p=$BK/$da/none/$PA
   gate run --commit "$SK" --checks "$CHECKS" --remote "$REM"
   expect_status 1 fail
-  o_ref_edit "$TREE_SK" drop "$p/0001.fail.json" "$p/0001.fail.json.sig"
+  o_ref_edit "$TREE_SK" drop "$p/0001.fail.json"
   o_ci "$SK" "$BK" "$da"
   o_expect_ci rejected fail
-  o_ref_edit "$TREE_SK" drop "$p/0000.pending.json" "$p/0000.pending.json.sig"
+  o_ref_edit "$TREE_SK" drop "$p/0000.pending.json"
   o_ci "$SK" "$BK" "$da"
   o_expect_ci rejected none
 }
@@ -467,7 +464,7 @@ fx_O19() {
   expect_status 0 pass
   gate run --commit "$SK" --checks "$cb" --ledger "$L2" --key "$KEY2"
   expect_status 0 pass
-  expect_eq "$(o_field "$kb/0000.pending.json" /tree_prev)" null "B's first /tree_prev (no fetch)"
+  expect_eq "$(o_field "$kb/0000.pending.json" /treePrev)" null "B's first /treePrev (no fetch)"
   gate run --commit "$sk2" --checks "$cb" --ledger "$L2" --key "$KEY2" --remote "$REM"
   expect_status 0 pass
   o_expect_mirror "$TREE_SK" "$BK/$db/none/$PB" "$kb" 0000.pending.json 0001.pass.json
@@ -489,8 +486,8 @@ fx_O20() {
   o_release
   gate_wait a; expect_status 0 pass
   gate_wait b; expect_status 0 pass
-  expect_eq "$(o_field "$ka/0000.pending.json" /tree_prev)" null "A's /tree_prev"
-  expect_eq "$(o_field "$kb/0000.pending.json" /tree_prev)" null "B's /tree_prev"
+  expect_eq "$(o_field "$ka/0000.pending.json" /treePrev)" null "A's /treePrev"
+  expect_eq "$(o_field "$kb/0000.pending.json" /treePrev)" null "B's /treePrev"
   o_expect_mirror "$TREE_SK" "$BK/$d/none/$PA" "$ka" 0000.pending.json 0001.pass.json
   o_expect_mirror "$TREE_SK" "$BK/$d/none/$PB" "$kb" 0000.pending.json 0001.pass.json
   first=$(cr_git -C "$REM" rev-list --first-parent --reverse "$(o_tip "$TREE_SK")" | head -n 1)
@@ -533,11 +530,11 @@ o_fork() {
   o_release
   gate_wait a2; O_RC_A2=$RC; O_WORD_A2=$WORD
   gate_wait b; O_RC_B=$RC; O_WORD_B=$WORD
-  expect_eq "$(o_field "$O_KA2/0000.pending.json" /tree_prev)" "$O_PASS_A" "A's second /tree_prev (A's first pass)"
-  expect_eq "$(o_field "$O_KB/0000.pending.json" /tree_prev)" "$O_PASS_A" "B's /tree_prev (A's first pass, fetched)"
+  expect_eq "$(o_field "$O_KA2/0000.pending.json" /treePrev)" "$O_PASS_A" "A's second /treePrev (A's first pass)"
+  expect_eq "$(o_field "$O_KB/0000.pending.json" /treePrev)" "$O_PASS_A" "B's /treePrev (A's first pass, fetched)"
 }
 
-# two passes that name the same tree_prev are a fork that CI accepts
+# two passes that name the same treePrev are a fork that CI accepts
 fx_O21() {
   local ca cb db
   o_setup_k
@@ -585,7 +582,7 @@ fx_O23() {
   expect_status 0 pass
   gate run --commit "$SK" --checks "$cb"
   expect_status 0 pass
-  expect_eq "$(o_field "$kb/0000.pending.json" /tree_prev)" "$(o_sha "$ka/0001.pass.json")" "the second run's /tree_prev"
+  expect_eq "$(o_field "$kb/0000.pending.json" /treePrev)" "$(o_sha "$ka/0001.pass.json")" "the second run's /treePrev"
 }
 
 # A's fail and then B's pass, which names it. Sets DB and O_FAIL (the mirror path of A's principal directory).
@@ -605,7 +602,7 @@ o_hidden() {
 # PATH WHY: CI rejected for that file, and says WHY (a grep pattern)
 o_astray() {
   o_expect_ci rejected pass
-  grep -qF "reject: the mirror file '$1' does not belong at its place: " "$CI_OUT" && grep -q "^reject: the mirror file .*$2" "$CI_OUT" ||
+  grep -F "reject: item 9: the file '$1' of the record ref does not belong there: " "$CI_OUT" | grep -q -e "$2" ||
     fail "CI does not say that $1 does not belong at its place ($2): $(cr_tail "$CI_OUT")"
 }
 
@@ -624,7 +621,7 @@ fx_O25() {
   o_astray "root/${O_FAIL#*/}/0001.fail.json" "it says the base $BK, not root"
 }
 
-# B's pass comes first, so that no tree_prev names A's fail
+# B's pass comes first, so that no treePrev names A's fail
 o_unnamed() {
   local ca cb
   o_setup_k
@@ -644,21 +641,21 @@ fx_O26() {
   da=$DA; db=$DB
   dir=$BK/$da/zzz/$PA
   o_ref_edit "$TREE_SK" move "$BK/$da/none/$PA/" "$dir/"
-  o_ref_edit "$TREE_SK" drop "$dir/0000.pending.json" "$dir/0000.pending.json.sig"
-  o_ref_edit "$TREE_SK" put "$dir/0001.fail.json" '{"key":'
+  o_ref_edit "$TREE_SK" drop "$dir/0000.pending.json"
+  printf '{"payload":' > "$W/short"
+  o_ref_edit "$TREE_SK" put "$dir/0001.fail.json" "$W/short"
   o_ci "$SK" "$BK" "$db"
-  o_astray "$dir/0001.fail.json" 'it is not canonical JSON'
+  o_astray "$dir/0001.fail.json" 'the file is not one envelope'
   dir=$BK/$da/none/$PA
   o_ref_edit "$TREE_SK" move "$BK/$da/zzz/$PA/" "$dir/"
-  for n in 0001.fail.json.sig 0001.fail.json; do o_ref_edit "$TREE_SK" move "$dir/$n" "$dir/$n.log"; done
+  o_ref_edit "$TREE_SK" move "$dir/0001.fail.json" "$dir/0001.fail.json.log"
   o_ci "$SK" "$BK" "$db"
-  o_astray "$dir/0001.fail.json.log" 'its name is not that of a record or of a signature'
-  for n in 0001.fail.json.sig 0001.fail.json; do o_ref_edit "$TREE_SK" move "$dir/$n.log" "$dir/$n"; done
+  o_astray "$dir/0001.fail.json.log" 'it is not at a path '
+  o_ref_edit "$TREE_SK" move "$dir/0001.fail.json.log" "$dir/0001.fail.json"
   for n in link gitlink; do
     o_ref_edit "$TREE_SK" "$n" "$dir/0001.fail.json"
     o_ci "$SK" "$BK" "$db"
-    o_expect_ci rejected pass
-    grep -q "^reject: the mirror holds paths .*no ordinary file: .*$dir/0001.fail.json" "$CI_OUT" || fail "CI does not name the $n: $(cr_tail "$CI_OUT")"
+    o_astray "$dir/0001.fail.json" 'it is not an ordinary file'
   done
 }
 
@@ -691,37 +688,43 @@ fx_O28() {
   o_decide "$S1" "$B0" "$d" none
   o_expect_ci accepted pass
   printf '%s %s\n' "$S1" "$B0" > "$gf"
-  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --require-objects >"$FX/o-graft.out" 2>&1 </dev/null
+  cr_ci "$FX/ci.git" "$S1" --target "$B0" --digest "$d" --env none >"$FX/o-graft.out"
   expect_eq "$?" 2 "the exit of the ci mode with a graft file"
   python3 -I "$CR_VERIFY" key "$k" --repo "$FX/ci.git" >"$FX/o-graft.out" 2>&1 </dev/null
   expect_eq "$?" 2 "the exit of the key mode with a graft file"
 }
 
-# C1 adds a signer and C2 on it has that signer's pass: without --target or --require-objects CI could not tell (E4 condition 4)
+# C1 adds a signer and C2 on it has that signer's pass: without --target or --require-objects CI could not tell. So no such option
+# has a default (spec 11.4).
 fx_O29() {
-  local d opts
+  local d opt i id
+  local -a all with
   o_setup_k
   mkchecks 'a true\n'; d=$(digest "$CHECKS")
   gate run --commit "$SK" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
   expect_status 0 pass
   o_ci "$SK" "$B0" "$d" none "$BK"
   o_expect_ci rejected
-  for opts in "--require-objects" "--target $B0" ""; do
-    # shellcheck disable=SC2086  # the words of opts are options and an oid
-    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$SK" --digest "$d" $opts >"$FX/o-usage.out" 2>&1 </dev/null
-    expect_eq "$?" 2 "the exit of the ci mode with only '$opts'"
-    ! grep -q '^ci ' "$FX/o-usage.out" || fail "the ci mode with only '$opts' printed a decision: $(cr_tail "$FX/o-usage.out")"
-    case $opts in --target*) opts=--require-objects ;; *) opts=--target ;; esac
-    grep -q -e "$opts is missing" "$FX/o-usage.out" || fail "the ci mode does not name the missing $opts: $(cr_tail "$FX/o-usage.out")"
+  id=$(o_tip "$TREE_SK")
+  all=(--target "$BK" --env none --record-ref "$id" --old-record-ref none --digest "$d" --require-objects)
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$SK" "${all[@]}" >"$FX/o-usage.out" 2>&1 </dev/null || fail "the call with every option is not accepted: $(cr_tail "$FX/o-usage.out")"
+  for opt in --target --env --record-ref --old-record-ref --digest --require-objects; do
+    with=()
+    for ((i = 0; i < ${#all[@]}; i += 2)); do [ "${all[i]}" = "$opt" ] || with+=("${all[@]:i:2}"); done
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$SK" "${with[@]}" >"$FX/o-usage.out" 2>&1 </dev/null
+    expect_eq "$?" 2 "the exit of the ci mode without $opt"
+    ! grep -q '^ci \(accepted\|rejected\)' "$FX/o-usage.out" || fail "the ci mode without $opt printed a decision: $(cr_tail "$FX/o-usage.out")"
+    grep -q -e "$opt.* is missing" "$FX/o-usage.out" || fail "the ci mode does not name the missing $opt: $(cr_tail "$FX/o-usage.out")"
   done
 }
 
-# a signature without its record
+# the name that a signature had in version 1: no file but a record belongs into the ref
 fx_O30() {
   o_unnamed
-  o_ref_edit "$TREE_SK" drop "$O_FAIL/0000.pending.json" "$O_FAIL/0000.pending.json.sig" "$O_FAIL/0001.fail.json"
+  o_ref_edit "$TREE_SK" drop "$O_FAIL/0000.pending.json"
+  o_ref_edit "$TREE_SK" move "$O_FAIL/0001.fail.json" "$O_FAIL/0001.fail.json.sig"
   o_ci "$SK" "$BK" "$DB"
-  o_astray "$O_FAIL/0001.fail.json.sig" 'the record it signs is not beside it'
+  o_astray "$O_FAIL/0001.fail.json.sig" 'it is not at a path '
 }
 
 # a cut history of the record ref is a usage error; a shallow subject or target is not
@@ -731,7 +734,7 @@ fx_O31() {
   mkchecks 'a true\n'; d=$(digest "$CHECKS")
   gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
-  ref=refs/check-record/1/$TREE_S1
+  ref=refs/check-record/2/$TREE_S1
   o_ref_edit "$TREE_S1" drop no-such-path
   o_ci "$S1" "$B0" "$d"
   o_expect_ci accepted pass
@@ -742,13 +745,16 @@ fx_O31() {
   [ "$(cr_git -C "$FX/ci.git" rev-parse --is-shallow-repository)" = true ] || fail "the setup is not shallow"
   o_decide "$S1" "$B0" "$d" none
   o_expect_ci accepted pass
-  cr_git -C "$FX/ci.git" update-ref -d "$ref"
-  cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$REM" "+$ref:$ref" || fail "cannot fetch the record ref with --depth 1"
+  # a new repository: in the first one the objects of the whole history are still there, and nothing is cut
+  rm -rf "$FX/ci.git"
+  cr_git init -q --bare --object-format="$(cr_git -C "$REPO" rev-parse --show-object-format)" "$FX/ci.git" &&
+    cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$FX/whole.git" '+refs/ci/*:refs/ci/*' &&
+    cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$REM" "+$ref:$ref" || fail "cannot fetch the record ref with --depth 1"
   [ "$(cr_git -C "$FX/ci.git" rev-list --count "$ref")" = 1 ] || fail "the record ref is not cut"
-  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --require-objects >"$FX/o-shallow.out" 2>&1 </dev/null
+  cr_ci "$FX/ci.git" "$S1" --target "$B0" --digest "$d" --env none >"$FX/o-shallow.out"
   expect_eq "$?" 2 "the exit of the ci mode with a cut history of the record ref"
-  ! grep -q '^ci ' "$FX/o-shallow.out" || fail "a decision was printed: $(cr_tail "$FX/o-shallow.out")"
-  grep -q 'incomplete (a shallow fetch)' "$FX/o-shallow.out" || fail "the message does not say why: $(cr_tail "$FX/o-shallow.out")"
+  ! grep -q '^ci \(accepted\|rejected\)' "$FX/o-shallow.out" || fail "a decision was printed: $(cr_tail "$FX/o-shallow.out")"
+  grep -q 'the history of .* is cut at ' "$FX/o-shallow.out" || fail "the message does not say why: $(cr_tail "$FX/o-shallow.out")"
 }
 
 # TREE CODE: plant_forged of S1's pass for $CHECKS
@@ -764,17 +770,17 @@ fx_O32() {
   local code d
   o_setup
   mkchecks 'a true\nb true\n'; d=$(digest "$CHECKS")
-  for code in 'pass' 'r["steps"][1]["command"] = "echo b"' 'r["steps"][0]["name"] = "z"' 'r["checks"]["ignored_paths"] = ["build/"]'; do
+  for code in 'pass' 'r["steps"][1]["command"] = "echo b"' 'r["steps"][0]["name"] = "z"' 'r["checks"]["ignoredPaths"] = ["build/"]'; do
     rm -rf "$L"
     o_forge "$TREE_S1" "$code"
     o_ci "$S1" "$B0" "$d"
     o_expect_ci accepted pass
-    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --checks "$CHECKS" --require-objects >"$FX/o-checks.out" 2>&1 </dev/null
+    cr_ci "$FX/ci.git" "$S1" --target "$B0" --checks "$CHECKS" --env none >"$FX/o-checks.out"
     RC=$?
     if [ "$code" = pass ]; then expect_eq "$RC" 0 "the exit of the ci mode with the checks file of true records"
     else
       expect_eq "$RC" 1 "the exit of the ci mode with --checks after $code"
-      grep -q 'steps or ignored_paths differ from the checks file' "$FX/o-checks.out" || fail "CI does not say what differs: $(cr_tail "$FX/o-checks.out")"
+      grep -q 'its steps, commands or ignored paths are not those of the checks file given' "$FX/o-checks.out" || fail "CI does not say what differs: $(cr_tail "$FX/o-checks.out")"
     fi
   done
 }
@@ -785,7 +791,7 @@ fx_O33() {
   o_setup_k
   mkchecks 'a false\n' "$W/ca"; ca=$CHECKS
   mkchecks 'a true\n' "$W/cb"; cb=$CHECKS; d=$(digest "$cb")
-  ref=refs/check-record/1/$TREE_SK
+  ref=refs/check-record/2/$TREE_SK
   gate run --commit "$SK" --checks "$ca" --remote "$REM"
   expect_status 1 fail
   old=$(o_tip "$TREE_SK")
@@ -802,7 +808,7 @@ fx_O33() {
   cr_git -C "$REM" update-ref "$ref" "$m" || fail "cannot move the record ref"
   o_ci "$SK" "$BK" "$d"
   o_expect_ci rejected pass
-  grep -q "^reject: the history of the record ref holds a commit with more than one parent: $m" "$CI_OUT" || fail "CI does not name the merge commit: $(cr_tail "$CI_OUT")"
+  grep -q "^reject: item 10: the history of .* holds a commit with more than one parent: $m" "$CI_OUT" || fail "CI does not name the merge commit: $(cr_tail "$CI_OUT")"
 }
 
 # nothing could be gated on a commit that breaks its own trust set
@@ -814,14 +820,14 @@ fx_O34() {
     ".check-record/sandbox_profiles=none $SHA_NONE\n"; do
     rm -rf "$L"
     c=$(mkc "$REPO" "$B0" 'a broken trust set' "$bad") || fail "cannot build the commit"
-    o_forge "$(treeof "$c")" "r['key']['tree'] = '$(treeof "$c")'; r['subject'].update(commit='$c')"
+    o_forge "$(treeof "$c")" "r['key']['tree'] = '$(treeof "$c")'; s['subject'][0]['digest']['gitCommit'] = '$c'"
     o_ci "$c" "$B0" "$d"
     o_expect_ci rejected pass
-    grep -q "^reject: the commit's own tree has a .check-record entry and no valid trust set" "$CI_OUT" || fail "CI does not say why: $(cr_tail "$CI_OUT")"
+    grep -q "^reject: item 11: the commit has a .check-record entry and no valid trust set" "$CI_OUT" || fail "CI does not say why: $(cr_tail "$CI_OUT")"
   done
 }
 
-# a valid set of the base has to list the signer, the env and the profile too; a base with no valid set stops nothing (E4 condition 14)
+# a valid set of the base has to list the signer, the env and the profile too; a base with no valid set stops nothing (spec 6.1)
 fx_O35() {
   local tr=$FX/trust f sha s
   local -a b set_=()
@@ -858,7 +864,7 @@ fx_O35() {
   return 0
 }
 
-# the ref has a record of another commit, whatever its digest; a pass that the ledger has stays the answer (E4 condition 15)
+# the ref has a record of another commit, whatever its digest; a pass that the ledger has stays the answer (spec 9.6)
 fx_O36() {
   local ca x d tip
   o_setup_k
@@ -883,7 +889,7 @@ fx_O36() {
   expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref after the call that has its pass"
 }
 
-# the other commit's record is in the ledger only, and a push would take it along (E4 condition 15)
+# the other commit's record is in the ledger only, and a push would take it along (spec 9.6)
 fx_O37() {
   local x
   o_setup
@@ -900,7 +906,7 @@ fx_O37() {
   expect_status 0 pass
 }
 
-# two runs at once on two commits with one tree and base: the later one keeps its pass, and pushes a fail (E4 condition 16)
+# two runs at once on two commits with one tree and base: the later one keeps its pass, and pushes a fail (spec 9.7)
 fx_O38() {
   local x tip end dur d
   o_setup_k
@@ -909,7 +915,7 @@ fx_O38() {
   for end in true false; do
     dur=$(cr_dur 6)
     rm -rf "$L" "$L2"
-    cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_SK"
+    cr_git -C "$REM" update-ref -d "refs/check-record/2/$TREE_SK"
     mkchecks "a sleep $dur\nb $end\n" "$W/cb"
     gate_bg a run --commit "$SK" --checks "$CHECKS" --remote "$REM"
     wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
@@ -938,7 +944,7 @@ o_ci_two() {
   o_ci "$SK" "$BK" "$d"; o_expect_ci "$2"
 }
 
-# the tested commit of an up-to-date branch is part of its merge commit: allowed (E4 condition 15)
+# the tested commit of an up-to-date branch is part of its merge commit: allowed (spec 9.6)
 fx_O39() {
   local d tip before N
   o_setup_k
@@ -960,7 +966,7 @@ fx_O39() {
   o_expect_ci accepted pass
 }
 
-# without an earlier record of the tree N's records are a late root and stay back; with one they are pushed (E4 condition 16)
+# without an earlier record of the tree N's records are a late root and stay back; with one they are pushed (spec 9.7)
 fx_O40() {
   local d tip dur N y part; dur=$(cr_dur 6)
   o_setup_k
@@ -971,7 +977,7 @@ fx_O40() {
   for part in none earlier; do
     rm -rf "$L" "$L2"
     if [ "$part" = earlier ]; then
-      cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_SK"
+      cr_git -C "$REM" update-ref -d "refs/check-record/2/$TREE_SK"
       gate run --commit "$y" --checks "$W/cy" --ledger "$FX/ledger-y" --remote "$REM"
       expect_status 0 pass
     fi
@@ -993,7 +999,7 @@ fx_O40() {
   done
 }
 
-# still `refused`: an amended SK, its merge commit, and N in a repository that lacks SK (E4 condition 15)
+# still `refused`: an amended SK, its merge commit, and N in a repository that lacks SK (spec 9.6)
 fx_O41() {
   local d N a m c tip
   o_setup_k
@@ -1035,13 +1041,13 @@ fx_O42() {
     rm -rf "$FX/ci.git"
     cr_git init -q --bare "$FX/ci.git" &&
       cr_git -C "$FX/ci.git" fetch -q --depth "$([ $want = accepted ] && echo 2 || echo 1)" "file://$REPO" refs/heads/n:refs/heads/n refs/heads/base:refs/heads/base &&
-      cr_git -C "$FX/ci.git" fetch -q "$REM" "+refs/check-record/1/*:refs/check-record/1/*" || fail "cannot make the CI repository"
+      cr_ci_fetch "$FX/ci.git" || fail "cannot make the CI repository"
     o_decide "$N" "$BK" "$d" none
     o_expect_ci "$want"
   done
 }
 
-# The pending record of SK's run was pushed by another run of its ledger: CI counts it as a fail until its end comes (E4 condition 16).
+# The pending record of SK's run was pushed by another run of its ledger: CI counts it as a fail until its end comes (spec 9.7).
 fx_O43() {
   local d dur N y p
   dur=$(cr_dur 8)
@@ -1087,4 +1093,217 @@ fx_O44() {
   gate_wait a
   expect_status 0 pass
   cr_git -C "$REM" cat-file -e "$(o_tip "$T"):$b/$(digest "$W/cs")/none/$PA/0001.pass.json" || fail "the pass was not pushed: $(cr_tail "$ERR")"
+}
+
+# PATH [PATH]: a commit of version 1 on the remote with a file at each PATH, as the record ref of version 1 of TREE_S1
+o_old_ref() {
+  local p; local -a files=()
+  printf x > "$W/old"
+  for p in "$@"; do files+=("$p=$W/old"); done
+  plant_ref "refs/check-record/1/$TREE_S1" "check-record/1 $TREE_S1" - "${files[@]}"
+}
+fx_O45() {
+  local d p old tip part before
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  p=$SHA_NONE/none/$PA/0001.fail.json
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_S1")
+  o_old_ref "$S1/$p" "root/$p" "$B0/$SHA_NONE/abc123def456/$PA/0001.fail.json"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  before=$PLANTED
+  for part in tip removed second-parent; do
+    case $part in
+      tip) o_old_ref "$B0/$p"; old=$PLANTED ;;
+      removed) old=$(mkct "$REM" "$(treeof "$before" "$REM")" 'takes the record away' "$old") ;;
+      second-parent) old=$(mkct "$REM" "$(treeof "$before" "$REM")" 'a merge' "$before" "$old") ;;
+    esac
+    cr_git -C "$REM" update-ref "refs/check-record/1/$TREE_S1" "$old" || fail "cannot set the ref of version 1"
+    o_ci "$S1" "$B0" "$d"
+    o_expect_ci rejected pass
+    grep -q '^reject: item 12: .* has a record of version 1 for this tree, target and env' "$CI_OUT" || fail "$part: CI does not name the old record: $(cr_tail "$CI_OUT")"
+    gate run --commit "$S1" --checks "$CHECKS" --ledger "$L2" --key "$KEY" --remote "$REM"
+    [ "$RC $WORD" = '1 refused' ] || fail "$part: exit $RC, status word '${WORD:--}', wanted refused (stderr: $(cr_tail "$ERR"))"
+    expect_eq "$(ledger_files "$L2")" "" "$part: the records of the second ledger"
+    expect_eq "$(o_tip "$TREE_S1")" "$tip" "$part: the record ref"
+    expect_eq "$(cr_ref_id 1 "$TREE_S1")" "$old" "$part: the ref of version 1"
+  done
+}
+
+# a ref of version 1 that is no commit: run cannot complete its look, and CI rejects (spec 9.5 and 11.4, item 12)
+fx_O46() {
+  local d
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  cr_git -C "$REM" update-ref "refs/check-record/1/$TREE_S1" "$(printf x | cr_git -C "$REM" hash-object -w --stdin)" || fail "cannot make the ref"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci rejected pass
+  grep -q '^reject: item 12: ' "$CI_OUT" || fail "CI does not reject by item 12: $(cr_tail "$CI_OUT")"
+  gate run --commit "$S1" --checks "$CHECKS" --ledger "$L2" --remote "$REM"
+  expect_status 1 error
+  expect_eq "$(ledger_files "$L2")" "" "the records of the second ledger"
+}
+
+# the ids that CI is given for the two refs (spec 11.4)
+fx_O47() {
+  local d id old
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_old_ref "$S1/$SHA_NONE/none/$PA/0001.pass.json"
+  old=$(mkct "$REM" "$(treeof "$PLANTED" "$REM")" 'on top' "$PLANTED") && cr_git -C "$REM" update-ref "refs/check-record/1/$TREE_S1" "$old" || fail "cannot set the ref of version 1"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  id=$(o_tip "$TREE_S1")
+  o_no_decision() {
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --env none --require-objects --record-ref "$2" --old-record-ref "$3" >"$FX/o-ids.out" 2>&1 </dev/null
+    expect_eq "$?" 2 "the exit of the ci mode: $1"
+    ! grep -q '^ci \(accepted\|rejected\)' "$FX/o-ids.out" || fail "$1: a decision was printed: $(cr_tail "$FX/o-ids.out")"
+    grep -qF -e "$4" "$FX/o-ids.out" || fail "$1: the message does not say why: $(cr_tail "$FX/o-ids.out")"
+  }
+  o_no_decision 'the record ref is at another id' "$B0" "$old" "--record-ref says $B0, and refs/check-record/2/$TREE_S1 in the repository is at $id"
+  o_no_decision 'none for a record ref that is there' none "$old" "--record-ref says none, and refs/check-record/2/$TREE_S1 is in the repository"
+  o_no_decision 'the ref of version 1 is at another id' "$id" "$PLANTED" "--old-record-ref says $PLANTED, and refs/check-record/1/$TREE_S1 in the repository is at $old"
+  o_no_decision 'none for a ref of version 1 that is there' "$id" none "--old-record-ref says none, and refs/check-record/1/$TREE_S1 is in the repository"
+  cr_git -C "$FX/ci.git" update-ref -d "refs/check-record/1/$TREE_S1"
+  o_no_decision 'the ref of version 1 was not fetched' "$id" "$old" "--old-record-ref says $old, and refs/check-record/1/$TREE_S1 in the repository is not there"
+  rm -rf "$FX/cut.git"
+  cr_git init -q --bare "$FX/cut.git" && cr_git -C "$FX/cut.git" fetch -q "file://$FX/ci.git" '+refs/*:refs/*' &&
+    cr_git -C "$FX/cut.git" fetch -q --depth 1 "file://$REM" "+refs/check-record/1/$TREE_S1:refs/check-record/1/$TREE_S1" || fail "cannot make the cut repository"
+  mv "$FX/ci.git" "$FX/whole.git" && mv "$FX/cut.git" "$FX/ci.git" || fail "cannot change the repositories"
+  o_no_decision 'the history of version 1 is cut' "$id" "$old" "the history of $old is cut at $PLANTED"
+}
+
+# nobody can name an unreadable file, so after one in the first commit every later root is a late one (spec 9.4 and 11.4, item 8)
+fx_O48() {
+  local d k p
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --ledger "$FX/ledger-x"
+  expect_status 0 pass
+  k=$(keydir "$TREE_S1" "$B0" "$d" none "$FX/ledger-x")
+  cp "$k/0000.pending.json" "$W/keyid" && rdamage keyid "$W/keyid"
+  p=root/$d/none/$PB/0000.pending.json
+  plant_ref "refs/check-record/2/$TREE_S1" "check-record/2 $TREE_S1" - "$p=$W/keyid"
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(o_field "$(keydir "$TREE_S1" "$B0" "$d" none)/0000.pending.json" /treePrev)" null "the /treePrev of the first record that can be read"
+  cr_git -C "$REM" cat-file -e "$(o_tip "$TREE_S1"):$B0/$d/none/$PA/0001.pass.json" || fail "the pass was not pushed"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci rejected invalid
+  grep -qF "reject: item 9: the file '$p' of the record ref does not belong there: the file is not one envelope" "$CI_OUT" || fail "CI does not name the file: $(cr_tail "$CI_OUT")"
+  o_ref_edit "$TREE_S1" drop "$p"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci rejected invalid
+  ! grep -q '^reject: item 9: ' "$CI_OUT" || fail "the file is still in the mirror: $(cr_tail "$CI_OUT")"
+  grep -q 'item 8' "$CI_OUT" || fail "CI does not say that the root is a late one: $(cr_tail "$CI_OUT")"
+}
+
+fx_O49() {
+  local d kind p k
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS"); p=$B0/$d/none/$PA/0001.pass.json
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  k=$(keydir "$TREE_S1" "$B0" "$d" none)
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  while IFS= read -r kind; do
+    cp "$k/0001.pass.json" "$W/damaged" && rdamage "$kind" "$W/damaged"
+    o_ref_edit "$TREE_S1" put "$p" "$W/damaged"
+    cr_ci_fetch "$FX/ci.git" || fail "CI cannot fetch the record refs"
+    o_decide "$S1" "$B0" "$d" none
+    o_expect_ci rejected invalid
+    # the signature of no-pae has the right form, so the file is readable and lies where it belongs
+    [ "$kind" = no-pae ] || grep -qF "reject: item 9: the file '$p' " "$CI_OUT" || fail "$kind: CI does not reject by item 9: $(cr_tail "$CI_OUT")"
+  done < <(python3 -IB "$CR_DIR/record.py" damages)
+}
+
+# GIT-DIR MODE NAME OID: the tree with this one entry, whatever its mode is
+o_odd_tree() { printf '%s %s %s\t%s\n' "$2" "$(cr_git -C "$1" cat-file -t "$4")" "$4" "$3" | cr_git -C "$1" mktree; }
+
+# git reads on below a directory 40755, so no such entry of a ref is passed over (spec 9.5 and 11.4, items 8 and 12)
+fx_O50() {
+  local d n t mode tip root
+  local -a names
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_S1")
+  names=("$B0" "$SHA_NONE" none "$PA")
+  for mode in 40755 40700; do
+    t=$(o_odd_tree "$REM" 100644 0001.fail.json "$(printf x | cr_git -C "$REM" hash-object -w --stdin)") &&
+      for n in 3 2 1 0; do t=$(o_odd_tree "$REM" "$mode" "${names[n]}" "$t") || break; done &&
+      cr_git -C "$REM" update-ref "refs/check-record/1/$TREE_S1" "$(mkct "$REM" "$t" 'another mode')" || fail "cannot make the ref of version 1"
+    cr_git -C "$REM" cat-file tree "$t" | grep -qa "^$mode " || fail "the setup has not the mode $mode"
+    o_ci "$S1" "$B0" "$d"
+    o_expect_ci rejected pass
+    grep -q "^reject: item 12: .* with the mode $mode" "$CI_OUT" || fail "$mode: CI does not reject by item 12: $(cr_tail "$CI_OUT")"
+    gate run --commit "$S1" --checks "$CHECKS" --ledger "$L2" --remote "$REM"
+    case "$RC $WORD" in '1 refused'|'1 error') ;; *) fail "$mode: exit $RC, status word '${WORD:--}', wanted refused or error (stderr: $(cr_tail "$ERR"))" ;; esac
+    expect_eq "$(ledger_files "$L2")" "" "$mode: the records of the second ledger"
+  done
+  cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_S1"
+  root=$(mkct "$REM" "$(o_odd_tree "$REM" 40755 "$B0" "$(cr_git -C "$REM" rev-parse "$tip:$B0")")" 'another mode') &&
+    cr_git -C "$REM" update-ref "refs/check-record/2/$TREE_S1" "$(mkct "$REM" "$(treeof "$tip" "$REM")" 'on top' "$root")" || fail "cannot set the record ref"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci rejected invalid
+  grep -q '^reject: item 8: .* with the mode 40755' "$CI_OUT" || fail "CI does not reject by item 8: $(cr_tail "$CI_OUT")"
+}
+
+# the target has to be the first parent, not any parent, and is given by its id: a tag wins over the branch of its name (spec 11.4)
+fx_O51() {
+  local d x c opt
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  x=$(mkc "$REPO" "$B0" 'not on the branch' 'x.txt=never gated\n') && c=$(mkct "$REPO" "$(treeof "$x")" 'a merge' "$x" "$S1") &&
+    cr_git -C "$REPO" update-ref refs/heads/c "$c" || fail "cannot make the commits"
+  gate run --commit "$c" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$c" "$x" "$d" none "$S1"
+  o_expect_ci accepted pass
+  o_decide "$c" "$S1" "$d" none
+  o_expect_ci rejected pass
+  grep -q '^reject: item 2: ' "$CI_OUT" || fail "CI does not reject by item 2: $(cr_tail "$CI_OUT")"
+  cr_git -C "$FX/ci.git" update-ref refs/heads/main "$S1" && cr_git -C "$FX/ci.git" update-ref refs/tags/main "$x" || fail "cannot make the names"
+  cr_ci "$FX/ci.git" "$c" --target main --digest "$d" --env none >"$FX/o-name.out"
+  expect_eq "$?" 2 "the exit of the ci mode with a name for --target"
+  grep -q -e '--target takes the full object id' "$FX/o-name.out" || fail "the message does not say why: $(cr_tail "$FX/o-name.out")"
+  cr_git -C "$FX/ci.git" update-ref refs/heads/c "$c" || fail "cannot make the name"
+  cr_ci "$FX/ci.git" refs/heads/c --target "$x" --digest "$d" --env none >"$FX/o-name.out"
+  expect_eq "$?" 2 "the exit of the ci mode with a name for --commit"
+  grep -q -e '--commit takes the full object id' "$FX/o-name.out" || fail "the message does not say why: $(cr_tail "$FX/o-name.out")"
+}
+
+# a record file with the all-zero id beside the only root of the first commit: what it held cannot be known (spec 11.4, item 8). A server does not
+# take it, so it is made in the CI repository.
+fx_O52() {
+  local d p k t ref f new
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS"); p=$B0/$d/none/$PA; ref=refs/check-record/2/$TREE_S1
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  k=$(cr_git -C "$FX/ci.git" rev-parse "$ref:$p") || fail "no directory $p in the record ref"
+  for f in with without; do
+    t=$({ cr_git -C "$FX/ci.git" ls-tree "$k"; [ "$f" = without ] || printf '100644 blob %040d\t0007.fail.json\n' 0; } | cr_git -C "$FX/ci.git" mktree --missing) &&
+      t=$(o_odd_tree "$FX/ci.git" 40000 "$PA" "$t") && t=$(o_odd_tree "$FX/ci.git" 40000 none "$t") &&
+      t=$(o_odd_tree "$FX/ci.git" 40000 "$d" "$t") && t=$(o_odd_tree "$FX/ci.git" 40000 "$B0" "$t") &&
+      new=$(mkct "$FX/ci.git" "$t" "$f") && new=$(mkct "$FX/ci.git" "$(treeof "$ref" "$FX/ci.git")" 'on top' "$new") &&
+      cr_git -C "$FX/ci.git" update-ref "$ref" "$new" || fail "cannot make the record ref"
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --env none --require-objects --record-ref "$new" --old-record-ref none \
+      >"$FX/o-zero.out" 2>&1 </dev/null
+    case "$? $f" in
+      '0 without') ;;
+      '1 with') grep -q '^reject: item 8: the record ref has no first root' "$FX/o-zero.out" || fail "CI does not reject by item 8: $(cr_tail "$FX/o-zero.out")" ;;
+      *) fail "the decision $f the file is wrong: $(cr_tail "$FX/o-zero.out")" ;;
+    esac
+  done
 }

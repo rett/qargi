@@ -1,10 +1,10 @@
 # shellcheck shell=bash source=../lib.sh
-# Group K of check-record/1: the key is (tree, base, checks digest, env), not commit id, branches or profile (spec 3).
+# Group K of check-record/2: the key is (tree, base, checks digest, env), not commit id, branches or profile (spec 3).
 
 # k_files TREE BASE DIGEST ENV: a key's pending and pass record files with signatures, as ledger_files prints them.
 k_files() {
   local k=$1/$2/$3/$4
-  printf '%s\n' "$k/0000.pending.json" "$k/0000.pending.json.sig" "$k/0001.pass.json" "$k/0001.pass.json.sig"
+  printf '%s\n' "$k/0000.pending.json" "$k/0001.pass.json"
 }
 
 fx_K01() {
@@ -19,14 +19,14 @@ fx_K01() {
   expect_eq "$ST_BASE" "$B0" "base of the status line"
   expect_eq "$ST_DIGEST" "$dig" "digest of the status line"
   expect_eq "$ST_ENV" none "env of the status line"
-  expect_eq "$k" "$L/check-record-1/$TREE_S1/$B0/$dig/none" "the key directory"
+  expect_eq "$k" "$L/check-record-2/$TREE_S1/$B0/$dig/none" "the key directory"
   expect_file "$k/0000.pending.json"
   expect_file "$k/0001.pass.json"
   expect_eq "$(ledger_files)" "$(k_files "$TREE_S1" "$B0" "$dig" none)" "the files of the ledger"
-  expect_eq "$(jget "$k/0001.pass.json" /key/tree)" "$TREE_S1" "/key/tree"
-  expect_eq "$(jget "$k/0001.pass.json" /key/base)" "$B0" "/key/base"
-  expect_eq "$(jget "$k/0001.pass.json" /key/checks_digest)" "$dig" "/key/checks_digest"
-  expect_eq "$(jget "$k/0001.pass.json" /key/env)" none "/key/env"
+  expect_eq "$(rget "$k/0001.pass.json" /key/tree)" "$TREE_S1" "/key/tree"
+  expect_eq "$(rget "$k/0001.pass.json" /key/base)" "$B0" "/key/base"
+  expect_eq "$(rget "$k/0001.pass.json" /key/checksDigest)" "$dig" "/key/checksDigest"
+  expect_eq "$(rget "$k/0001.pass.json" /key/env)" none "/key/env"
 }
 
 fx_K02() {
@@ -86,7 +86,7 @@ fx_K04() {
   expect_eq "$ST_ENV" abc123def456 "env of the status line of the run"
   expect_file "$k/0001.pass.json"
   expect_file "$(keydir "$TREE_S1" "$B0" "$dig" none)/0001.pass.json" "the records of env none"
-  expect_eq "$(jget "$k/0001.pass.json" /key/env)" abc123def456 "/key/env"
+  expect_eq "$(rget "$k/0001.pass.json" /key/env)" abc123def456 "/key/env"
   gate check --commit "$S1" --checks "$CHECKS" --env abc123def456
   expect_status 0 pass
 }
@@ -114,9 +114,9 @@ fx_K05() {
   expect_eq "$ST_BASE" root "base of the status line"
   expect_eq "$ST_TREE" "$(treeof "$r")" "tree of the status line"
   expect_file "$k/0001.pass.json"
-  expect_eq "$(jget "$k/0001.pass.json" /key/base)" null "/key/base"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/parents)" '[]' "/subject/parents"
-  expect_eq "$(jget "$k/0001.pass.json" /steps/0/result)" pass "step b (GATE_BASE is root)"
+  expect_eq "$(rget "$k/0001.pass.json" /key/base)" null "/key/base"
+  expect_eq "$(rget "$k/0001.pass.json" /parents)" '[]' "/parents"
+  expect_eq "$(rget "$k/0001.pass.json" /steps/0/result)" pass "step b (GATE_BASE is root)"
   expect_eq "$(ledger_files)" "$(k_files "$(treeof "$r")" root "$dig" none)" "the files of the ledger"
 }
 
@@ -136,9 +136,9 @@ EOF
   expect_status 0 pass
   expect_eq "$ST_BASE" "$S1" "base of the status line"
   expect_file "$k/0001.pass.json"
-  expect_eq "$(jget "$k/0001.pass.json" /key/base)" "$S1" "/key/base"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/parents/0)" "$S1" "/subject/parents/0"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/parents/1)" "$y" "/subject/parents/1"
+  expect_eq "$(rget "$k/0001.pass.json" /key/base)" "$S1" "/key/base"
+  expect_eq "$(rget "$k/0001.pass.json" /parents/0)" "$S1" "/parents/0"
+  expect_eq "$(rget "$k/0001.pass.json" /parents/1)" "$y" "/parents/1"
 }
 
 fx_K07() {
@@ -169,9 +169,8 @@ fx_K08() {
   expect_eq "$ST_TREE" "$TREE_S1" "tree of the status line"
   expect_eq "$ST_BASE" "$B0" "base of the status line"
   expect_file "$k/0001.pass.json"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/object_format)" sha256 "/subject/object_format"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/commit)" "$S1" "/subject/commit"
-  expect_eq "$(jget "$k/0001.pass.json" /subject/parents/0)" "$B0" "/subject/parents/0"
-  expect_eq "$(jget "$k/0001.pass.json" /key/tree)" "$TREE_S1" "/key/tree"
-  expect_eq "$(jget "$k/0001.pass.json" /key/base)" "$B0" "/key/base"
+  expect_eq "$(rcommit "$k/0001.pass.json")" "$S1" "the subject commit"
+  expect_eq "$(rget "$k/0001.pass.json" /parents/0)" "$B0" "/parents/0"
+  expect_eq "$(rget "$k/0001.pass.json" /key/tree)" "$TREE_S1" "/key/tree"
+  expect_eq "$(rget "$k/0001.pass.json" /key/base)" "$B0" "/key/base"
 }

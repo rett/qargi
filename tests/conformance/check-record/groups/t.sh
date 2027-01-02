@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group T of check-record/1: the trust set and profiles (spec 6.4, 10.3). A refused call: exit 2, no status line, no ledger change.
+# Group T of check-record/2: the trust set and profiles (spec 6.4, 10.3). A refused call: exit 2, no status line, no ledger change.
 
 # t_setup: the repository with BZ and SZ, and the checks file "a true".
 t_setup() {
@@ -114,8 +114,8 @@ fx_T09() {
   expect_status 0 pass
   k=$(keydir "$(treeof "$SZ")" "$BZ" "$(digest "$CHECKS")" none)
   expect_file "$k/0001.pass.json" "the pass record"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/id)" other "/runner/sandbox/id"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$sha" "/runner/sandbox/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/id)" other "/runner/sandbox/id"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/sha256)" "$sha" "/runner/sandbox/sha256"
 }
 
 fx_T10() {
@@ -127,7 +127,7 @@ fx_T10() {
   k=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none)
   for r in 0000.pending.json 0001.pass.json; do
     expect_file "$k/$r"
-    expect_eq "$(jget "$k/$r" /runner/sandbox)" "{\"id\":\"default\",\"sha256\":\"$SHA_DEFAULT\"}" "/runner/sandbox of $r"
+    expect_eq "$(rget "$k/$r" /runner/sandbox)" "{\"id\":\"default\",\"sha256\":\"$SHA_DEFAULT\"}" "/runner/sandbox of $r"
   done
 }
 
@@ -251,7 +251,7 @@ fx_T20() {
   local k
   k=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none)
   expect_file "$k/0001.pass.json" "the pass record"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_NONE" "/runner/sandbox/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_NONE" "/runner/sandbox/sha256"
   gate check --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
 }
@@ -328,7 +328,7 @@ fx_T26() {
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
 }
 
-# ERRATA.md E4 condition 9
+# spec 6.3
 fx_T27() {
   t_setup
   local wt=$FX/t27/wt i

@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Y of the check-record/1 suite: the bootstrap rule (spec 10.4) and the qargi-owner policy (ERRATA.md E2, E4). y_* helpers are used only here.
+# Group Y of the check-record/2 suite: the bootstrap rule (spec 10.4) and the qargi-owner policy (spec 10.5). y_* helpers are used only here.
 
 
 y_setup() {
@@ -133,14 +133,14 @@ fx_Y01() {
   mkchecks 'a true\n'; d=$(digest "$CHECKS")
   gate run --commit "$c" --checks "$CHECKS" --trust "$d0" --remote "$REM"
   expect_status 0 pass
-  cr_git -C "$REM" cat-file -e "refs/check-record/1/$(treeof "$c"):$R0/$d/none/qargi-00000000000000a1/0001.pass.json" ||
+  cr_git -C "$REM" cat-file -e "refs/check-record/2/$(treeof "$c"):$R0/$d/none/qargi-00000000000000a1/0001.pass.json" ||
     fail "the mirror holds no pass record for C"
   ci=$FX/ci.git
   fmt=$(cr_git -C "$REPO" rev-parse --show-object-format) || fail "cannot read the object format"
   cr_git init -q --bare --object-format="$fmt" "$ci" &&
     cr_git -C "$REPO" -c core.hooksPath=/dev/null push -q "$ci" "$c:refs/ci/1" &&
-    cr_git -C "$ci" fetch -q "$REM" '+refs/check-record/1/*:refs/check-record/1/*' || fail "cannot make the CI repository"
-  python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$c" --target "$R0" --digest "$d" --env none --require-objects >"$FX/y-ci.out" 2>&1 </dev/null
+    cr_ci_fetch "$ci" || fail "cannot make the CI repository"
+  cr_ci "$ci" "$c" --target "$R0" --digest "$d" --env none >"$FX/y-ci.out"
   RC=$?
   [ "$RC" != 2 ] || fail "the CI verifier could not decide (exit 2, a usage error): $(cr_tail "$FX/y-ci.out")"
   line=$(grep '^ci \(accepted\|rejected\) ' "$FX/y-ci.out" | tail -n 1)
@@ -203,7 +203,7 @@ fx_Y07() {
   y_expect rejected
 }
 
-# --- the qargi-owner policy (ERRATA.md E2)
+# --- the qargi-owner policy (spec 10.5)
 
 fx_Y08() {
   local c
@@ -322,7 +322,7 @@ fx_Y18() {
   for bad in "$(y_line sk-ecdsa ssh:qargi-owner '*')" "$(y_line sk-ecdsa ssh:qargi-owner 'check-record-test-*')" \
              "$(y_line sk-ecdsa ssh:qargi-owner '!someone')" "$(y_line sk-ecdsa ssh:qargi-owner 'a,b')" \
              "$(y_line sk-ecdsa ssh:qargi-owner '' 'namespaces="*"')" "$(y_line sk-ecdsa ssh:qargi-owner '' 'namespaces="gi?"')" \
-             "$(y_line sk-ecdsa ssh:qargi-owner '' 'namespaces="check-record/1"')"; do
+             "$(y_line sk-ecdsa ssh:qargi-owner '' 'namespaces="check-record/2"')"; do
     y_signers "$(y_line sk-ed25519)" "$bad"
     y_policy "$c"
     y_refused signers-grammar "$bad"
@@ -382,7 +382,7 @@ fx_Y22() {
   y_setup
   read -r typ key rest < "$CR_KEYS/owner.pub" || fail "cannot read keys/owner.pub"
   c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}" \
-    ".check-record/allowed_signers=$(cr_signers_line k-good)\ncheck-record-test-owner namespaces=\"check-record/1\" $typ $key\n")
+    ".check-record/allowed_signers=$(cr_signers_line k-good)\ncheck-record-test-owner namespaces=\"check-record/2\" $typ $key\n")
   y_policy "$c"
   y_refused signers-not-distinct
   y_bootstrap "$c"
@@ -399,7 +399,7 @@ fx_Y23() {
   y_bootstrap "$c"
   y_expect rejected
   y_policy "$c"
-  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit carries no single commit signature' "$Y_OUT" ||
+  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit does not carry exactly one commit signature' "$Y_OUT" ||
     fail "the policy did not read the commit's own bytes (exit $Y_RC): $(cr_tail "$Y_OUT")"
   cr_git -C "$REPO" replace -d "$c" >/dev/null || fail "cannot remove the replacement ref"
   cr_git -C "$REPO" update-ref refs/heads/boot "$s" || fail "cannot make the ref boot"
@@ -466,7 +466,7 @@ fx_Y26() {
   y_pinned "$c"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "a pinned commit that changes more: not rejected at item 2 (exit $Y_RC): $(cr_tail "$Y_OUT")"
   y_pinned "$e"
-  { [ "$Y_RC" = 1 ] && [ "$(wc -l < "$Y_OUT")" = 1 ] && grep -qF "A 'x\\n::error::forged')" "$Y_OUT" && ! grep -q '^::' "$Y_OUT"; } ||
+  { [ "$Y_RC" = 1 ] && [ "$(wc -l < "$Y_OUT")" = 1 ] && grep -qF "adds 'x\\n::error::forged'," "$Y_OUT" && ! grep -q '^::' "$Y_OUT"; } ||
     fail "a path name with a newline: not rejected at item 2 on one line with the name escaped (exit $Y_RC): $(cr_tail "$Y_OUT")"
   y_pinned "$d"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 1: ' "$Y_OUT" || fail "a pinned commit on a trust set: not rejected at item 1 (exit $Y_RC): $(cr_tail "$Y_OUT")"
@@ -509,7 +509,7 @@ fx_Y28() {
   y_usage 'a pins file that does not exist' "$@"
 }
 
-# --- ERRATA.md E4
+# --- what a bootstrap commit may not hide (spec 2.1, 10.3 and 10.4)
 
 fx_Y29() {
   local c id
@@ -520,7 +520,7 @@ fx_Y29() {
     y_bootstrap "$c"
     y_expect rejected
     grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "the env id '$id' is not rejected by item 2: $(cr_tail "$Y_OUT")"
-    python3 -I "$CR_VERIFY" ci --repo "$REPO" --commit "$S1" --target "$B0" --digest "$SHA_NONE" --env "$id" --require-objects >"$FX/y-ci.out" 2>&1 </dev/null
+    python3 -I "$CR_VERIFY" ci --repo "$REPO" --commit "$S1" --target "$B0" --digest "$SHA_NONE" --env "$id" --record-ref none --old-record-ref none --require-objects >"$FX/y-ci.out" 2>&1 </dev/null
     RC=$?
     expect_eq "$RC" 2 "the exit of the ci mode with --env $id"
   done
@@ -561,7 +561,7 @@ fx_Y31() {
   [ "$(cr_git -C "$REPO" diff-tree -r --name-only "$r1" "$g" | grep -c '^sub$')" = 0 ] || fail "the setup does not hide the submodule from a plain comparison"
   y_bootstrap "$g"
   y_expect rejected
-  grep -q "^bootstrap rejected: item 2: .*A 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
+  grep -q "^bootstrap rejected: item 2: .*not as an ordinary file, 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
   y_policy "$g"
   y_expect rejected
   y_pins "$g"

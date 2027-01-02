@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The step sandbox of check-record/1 (spec 6.3 and 6.4; docs/flow/gate.md): profiles, the view under bubblewrap, the runner of a step, and the
+"""The step sandbox of check-record/2 (spec 6.3 and 6.4; docs/flow/gate.md): profiles, the view under bubblewrap, the runner of a step, and the
 probes before the first one. The helper is the first process after bwrap's init: not dumpable, so a step cannot read its descriptors or memory,
 and the subreaper, so an orphan stays its child. It checks its containment before anything runs and reports on a private descriptor: a contained
 line, then a done line once every process of the step is gone, with its locks, ports and files. No contained line is no-containment; no done

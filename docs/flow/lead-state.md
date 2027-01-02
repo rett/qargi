@@ -33,7 +33,7 @@ member `lead move-check`, which only reads.
 | `ref` | any other ref (a record ref, say) the remote does not hold at that commit; a bundle carries only branches and pending release refs |
 | `remote` | a remote-tracking ref the remote has moved since the last fetch, or a remote that cannot be asked (the remote is asked with `git ls-remote`) |
 | `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
-| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`), or a directory of the ledger that cannot be listed, is a link to nothing, or is a link below `check-record-1` |
+| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`), or a place in the ledger that stops the export ([Taking it in](#taking-it-in)): a directory that cannot be listed or is a link, a record that cannot go along, a missing `HEAD` |
 
 A record or request counts for the project when its name is the project's name, a hyphen and a version as `qargi release` takes it
 (`MAJOR.MINOR.PATCH`): those of a project whose name continues after a hyphen (`app-web` for `app`) are not the project's.
@@ -45,9 +45,8 @@ the secret-scan allowlists and the check-record trust set, the instance and agen
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
 stray log never takes the honest ledger around it out of a bundle. An export is not refused while something would be lost; it says so in one
-line on standard error. There are two exceptions. With `finish`, a merge may land at origin while its record is under way, so the export is refused (`finish-request-waits`).
-With a directory of the gate's ledger that cannot be listed, is a link to nothing, or is a link below `check-record-1`, the export stops and names it:
-a bundle copies nothing behind a link, and a fail recorded there would be unknown on the new seat.
+line on standard error. There are two exceptions. `finish`: a merge may land at origin while its record is under way, so the export is refused
+(`finish-request-waits`). And `ledger`, when a record of `qargi gate` could stay behind unseen, as [below](#taking-it-in).
 
 ## The bundle
 
@@ -191,14 +190,14 @@ Before anything is written, the plan checks:
   and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
-  records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
-  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
+  records, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-2`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
   flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
   conflict (`lead-state-conflict`) and nothing is removed; only a lock whose descriptor the import holds, still the file it holds (its
   device and inode), is unlinked, and a lock, file or directory that appears or is replaced after the locks were taken is a conflict too,
   left as it is; a gate run that opened a lock before the import unlinked it sees after its flock that the path no longer names its file,
   and opens it again; and no `GATE_LEDGER` elsewhere) and the
-  whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
+  whole ledger verifies: every key directory holds only records and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
   bundle was fetched: a ref the bundle does not name reaches it (a commit the bundle brought is never trusted, even once the bundle's ref is
@@ -212,6 +211,16 @@ Before anything is written, the plan checks:
   `CHECK_RECORD_TRUST` and the ledger is verified against it, whatever the base commit, or fetch the base commit from the remote first, so
   this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
   directory, are left out and named on their own;
+- the files of version 1 beside the ledger (`check-records/check-record-1`, see [Records of version 1](gate.md#records-of-version-1)) come in one
+  by one, whether the ledger comes in or not. Nothing here can verify them, and the plan says so with their number. They can only refuse a key,
+  since the gate goes by their names, so leaving one out could hide a fail. A file this seat has under the same name stays as it is. Where
+  `GATE_LEDGER` names a ledger elsewhere, the plan says that you have to copy `check-record-1` there before the next gate run.
+  For this directory and for the ledger itself (`check-record-2`), the export stops, makes no bundle and names the place when a directory there
+  cannot be listed or is a link, or when a record or the ledger's `HEAD` cannot go along (a link, a file that cannot be read or is too large). It
+  also stops when `STATE/check-records` cannot be listed or is a link to nothing, when it or a ledger directory in it is a regular file, and
+  when the ledger has records but no `HEAD`. Do not delete a record: make it readable, or put the file or directory itself in the place of the
+  link. What is no record can be moved away.
+  `qargi lead move-check` names the first such place too;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in
   without the mark and is named too: a sign-off counts on the seat that made it, unless this seat holds the very line already;

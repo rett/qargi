@@ -7,13 +7,22 @@ Exit status: 0; 1 not verified, or `signers remove` of a principal that is not l
 import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
-CHECK_RECORD_NS = 'check-record/1'
+CHECK_RECORD_NS = 'check-record/2'
 PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` inside the payload, not the ssh namespace: a signature of a record on refs/qargi/r2/ is none on another ref namespace
 PAYLOAD_V = 1
 KINDS = ('features', 'done')
 MAX_ARMOR = 2048
 MAX_MESSAGE = 8192        # also the largest payload of a namespace not in MAX_PAYLOAD
-MAX_PAYLOAD = {NS: MAX_MESSAGE, CHECK_RECORD_NS: 1024 * 1024, 'qargi-suite-run/1': 1024 * 1024}
+MAX_STATEMENT = 1024 * 1024   # of a check record; what is signed is dsse_head() and the statement
+DSSE_PAYLOAD_TYPE = 'application/vnd.in-toto+json'
+
+
+def dsse_head(length):
+    """What the pre-authentication encoding of DSSE puts before a payload of LENGTH bytes."""
+    return b'DSSEv1 %d %s %d ' % (len(DSSE_PAYLOAD_TYPE), DSSE_PAYLOAD_TYPE.encode(), length)
+
+
+MAX_PAYLOAD = {NS: MAX_MESSAGE, CHECK_RECORD_NS: len(dsse_head(MAX_STATEMENT)) + MAX_STATEMENT, 'qargi-suite-run/1': 1024 * 1024}
 MAX_FILE = 1024 * 1024
 PRINCIPAL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}')
 NS_MAX = 64

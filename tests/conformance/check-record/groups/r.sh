@@ -6,10 +6,10 @@ r_lines() { CHECKS=$W/checks; printf '%s\n' "$@" > "$CHECKS"; }
 r_key() {
   D=$(digest "$CHECKS") || fail "digest.py failed on the checks file"
   K=$(keydir "$TREE_S1" "$B0" "$D" none)
-  KR=${K#"$L/check-record-1/"}
+  KR=${K#"$L/check-record-2/"}
 }
-r_jeq() { expect_eq "$(jget "$1" "$2")" "$3" "$(basename "$1") $2"; }
-r_records() { ledger_files | grep -v '\.sig$'; }
+r_jeq() { expect_eq "$(rget "$1" "$2")" "$3" "$(basename "$1") $2"; }
+r_records() { ledger_files; }
 r_expect_fail() {
   expect_status 1 fail
   expect_eq "$ST_TREE" "$TREE_S1" "status line tree"
@@ -18,7 +18,7 @@ r_expect_fail() {
   expect_eq "$ST_ENV" none "status line env"
   expect_eq "$(r_records)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.fail.json")" "the records in the ledger"
   r_jeq "$K/0001.fail.json" /result fail
-  r_jeq "$K/0001.fail.json" /failed_step "$1"
+  r_jeq "$K/0001.fail.json" /failedStep "$1"
   r_jeq "$K/0001.fail.json" /reason "$2"
 }
 r_expect_pass() {
@@ -29,7 +29,7 @@ r_expect_pass() {
   expect_eq "$ST_ENV" none "status line env"
   expect_eq "$(r_records)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.pass.json")" "the records in the ledger"
   r_jeq "$K/0001.pass.json" /result pass
-  r_jeq "$K/0001.pass.json" /failed_step null
+  r_jeq "$K/0001.pass.json" /failedStep null
   r_jeq "$K/0001.pass.json" /reason null
 }
 r_after() {
@@ -285,7 +285,7 @@ fx_R16() {
   name=${refs%% *}
   [[ $name =~ ^refs/check-record/subject/[0-9a-f]{32}$ ]] || fail "the subject ref '$name' is not named with 32 lowercase hex"
   expect_eq "${refs#* }" "$S1" "the commit the subject ref points at"
-  r_jeq "$K/0000.pending.json" /run_id "${name##*/}"
+  r_jeq "$K/0000.pending.json" /runId "${name##*/}"
   gate_wait run1
   r_expect_pass
   expect_eq "$(r_refs)" "" "subject refs in the real repository after the call"
@@ -308,7 +308,7 @@ fx_R17() {
   gate_wait run1
   expect_status 0 pass
   r_jeq "$K/0001.pass.json" /key/tree "$tree_u"
-  r_jeq "$K/0001.pass.json" /subject/commit "$u"
+  expect_eq "$(rcommit "$K/0001.pass.json")" "$u" "the subject commit of 0001.pass.json"
   expect_eq "$(r_refs)" "" "subject refs in the real repository after the call"
   gate check --commit "$u" --checks "$CHECKS"
   expect_status 0 pass
@@ -337,12 +337,12 @@ fx_R19() {
   r_key
   gate_bg run1 run --commit "$S1" --checks "$CHECKS"
   wait_for "$K/0000.pending.json" 30 || fail "the pending record did not appear"
-  cr_git -C "$REPO" update-ref refs/check-record/1/x "$B0" || fail "cannot make refs/check-record/1/x"
+  cr_git -C "$REPO" update-ref refs/check-record/2/x "$B0" || fail "cannot make refs/check-record/2/x"
   cr_git -C "$REPO" update-ref "refs/check-record/subject/$other" "$S1" || fail "cannot make a subject ref"
   cr_git -C "$REPO" update-ref refs/check-record/preview/y "$B0" || fail "cannot make refs/check-record/preview/y"
   gate_wait run1
   r_expect_pass
-  expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/1/x)" "$B0" "refs/check-record/1/x"
+  expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/2/x)" "$B0" "refs/check-record/2/x"
   expect_eq "$(cr_git -C "$REPO" rev-parse "refs/check-record/subject/$other")" "$S1" "the harness's subject ref"
   expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/preview/y)" "$B0" "refs/check-record/preview/y"
   r_after pass 0
@@ -402,7 +402,7 @@ r_entry_named() {
   { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_./-]|\\.?\$|\\.[[:space:]])" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
 }
 
-# S2 holds an executable `bash` that exits 0: such an entry of PATH would let the tree supply the shell (E4 condition 9)
+# S2 holds an executable `bash` that exits 0: such an entry of PATH would let the tree supply the shell (spec 6.3)
 fx_R22() {
   local e s2 blob t impl=$GATE_IMPL idx=$W/r22.idx
   mkfixrepo
@@ -436,7 +436,7 @@ fx_R22() {
   expect_status 1 fail
 }
 
-# S2 holds a `cmp` that exits 0: reached through a worktree, the git directory or a link, the failing check would pass (E4 condition 9)
+# S2 holds a `cmp` that exits 0: reached through a worktree, the git directory or a link, the failing check would pass (spec 6.3)
 fx_R23() {
   local e s2 impl=$GATE_IMPL wt=$W/r23-wt
   mkfixrepo
@@ -460,7 +460,7 @@ fx_R23() {
   expect_status 1 fail
 }
 
-# what a step writes into an overlay bind is there for the next step: step a would leave the `cmp` of step b on PATH (E4 condition 9)
+# what a step writes into an overlay bind is there for the next step: step a would leave the `cmp` of step b on PATH (spec 6.3)
 fx_R24() {
   local e bz sz sha dir=$FIX_CACHE/bin impl=$GATE_IMPL
   need_ns
@@ -487,7 +487,7 @@ fx_R24() {
   expect_status 1 fail
 }
 
-# the call runs in a mount namespace whose machine-wide attributes file says `eol=crlf`: the step would find a CR (E5 condition 1)
+# the call runs in a mount namespace whose machine-wide attributes file says `eol=crlf`: the step would find a CR (spec 6.2)
 fx_R25() {
   local sys dir e
   local -a view=()
@@ -509,7 +509,7 @@ fx_R25() {
   expect_status 0 pass
 }
 
-# the working directory holds a git and an ssh-keygen that leave a mark: such an entry is refused before either is looked up (E4 condition 9)
+# the working directory holds a git and an ssh-keygen that leave a mark: such an entry is refused before either is looked up (spec 6.3)
 fx_R26() {
   local e f v impl=$GATE_IMPL
   mkfixrepo
@@ -532,7 +532,7 @@ fx_R26() {
   done
 }
 
-# the entry lies in the private clone of another run, which goes on in the same private root (E4 condition 9)
+# the entry lies in the private clone of another run, which goes on in the same private root (spec 6.3)
 fx_R27() {
   local dur clone impl=$GATE_IMPL
   dur=$(cr_dur 30)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The record refs of check-record/1 (spec sections 9.3 and 9.4): fetch, push and the known records of a tree.
-The one push is COMMIT:refs/check-record/1/<tree>, a fast-forward: record refs only, never a branch, a tag, a force or a delete.
+"""The record refs of check-record/2 (spec sections 9.3 and 9.4): fetch, push and the known records of a tree.
+The one push is COMMIT:refs/check-record/2/<tree>, a fast-forward: record refs only, never a branch, a tag, a force or a delete.
 A failed push changes neither word nor exit code of `run`; `merge` refuses then. A record that the remote holds with other bytes is never replaced."""
 import hashlib, os, re, signal, subprocess, sys, time
 
@@ -9,7 +9,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import check_record as C
 
-REF_PREFIX = 'refs/check-record/1/'
+REF_PREFIX = 'refs/check-record/2/'
+OLD_REF_PREFIX = 'refs/check-record/1/'  # of version 1: fetched to look for its records, never pushed
 FETCH_PREFIX = 'refs/check-record/fetch/'
 MAX_ATTEMPTS = 5
 TIMEOUT = 120
@@ -47,6 +48,10 @@ def ref_name(tree):
     return REF_PREFIX + tree
 
 
+def old_ref_name(tree):
+    return OLD_REF_PREFIX + ref_name(tree)[len(REF_PREFIX):]
+
+
 def check_remote(remote):
     if (not isinstance(remote, str) or not remote or len(remote) > 4096 or CTRL_RE.search(remote) is not None
             or remote.startswith('-')):
@@ -66,7 +71,7 @@ def _push_guard(args):
     src, sep, dst = rest[2].partition(':')
     if not sep or not OID_RE.fullmatch(src) or src.strip('0') == '' or not dst.startswith(REF_PREFIX) \
             or not OID_RE.fullmatch(dst[len(REF_PREFIX):]):
-        raise ForbiddenPush('the refspec %r is not COMMIT:refs/check-record/1/<tree> (no +, no delete, no other ref)' % rest[2])
+        raise ForbiddenPush('the refspec %r is not COMMIT:refs/check-record/2/<tree> (no +, no delete, no other ref)' % rest[2])
     check_remote(rest[1])
 
 
@@ -123,40 +128,62 @@ def _drop_ref(repo, ref, oid):
         _git(repo, ['update-ref', '-d', ref, oid])
 
 
-def _fetch_tip(repo, remote, tree, timeout):
-    """-> (private ref, commit oid), which the caller drops, or (None, None) when the remote has no such ref."""
-    ref = ref_name(tree)
-    check_remote(remote)
-    priv = '%s%s/%s' % (FETCH_PREFIX, tree, C.new_run_id())
-    for again in (True, False):
-        rc, _, err = _git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=',
-                                 '--', remote, '%s:%s' % (ref, priv)], timeout=timeout)
-        if rc == 0:
-            break
-        lrc, out, lerr = _git(repo, ['ls-remote', '--', remote, ref], timeout=timeout)
-        if lrc != 0:
-            raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(lerr or err)))
-        if not any(ln.split('\t', 1)[-1] == ref for ln in out.decode('utf-8', 'replace').splitlines()):
-            return None, None
-        if not (again and NO_REF_RE.search(err)):  # with it, another push made the ref between the two questions
-            raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(err)))
-    tip = _rev(repo, priv)
-    if tip is None:
-        raise RefError('the fetch of %s from %s left no private ref' % (ref, remote))
-    rc, out, _ = _git(repo, ['cat-file', '-t', tip])
-    if rc != 0 or out.strip() != b'commit':
-        _drop_ref(repo, priv, tip)
-        raise RefError('%s on %s is not a commit (%s)' % (ref, remote, out.decode(errors='replace').strip() or 'unreadable'))
-    return priv, tip
+def _on_server(repo, remote, refs, timeout):
+    """-> {ref: oid} of those of REFS that the server has. ls-remote also gives a ref whose name only ends in the one asked for."""
+    rc, out, err = _git(repo, ['ls-remote', '--', remote] + refs, timeout=timeout)
+    if rc != 0:
+        raise RefError('cannot fetch %s from %s: %s' % (' and '.join(refs), remote, _tail(err)))
+    return {name: oid for oid, _, name in (ln.partition('\t') for ln in out.decode('utf-8', 'replace').splitlines()) if name in refs}
+
+
+class _Tips:
+    """Both refs of one tree, fetched into private refs that drop() removes. tip and old are None when the server lacks the ref; old may be no commit."""
+
+    def __init__(self, repo, remote, tree, timeout):
+        self.repo, self.priv = repo, {}
+        check_remote(remote)
+        refs = [ref_name(tree), old_ref_name(tree)]
+        for again in (True, False):
+            found = _on_server(repo, remote, refs, timeout)
+            there = [r for r in refs if r in found]
+            if not there:
+                break
+            priv = {r: '%s%s/%s' % (FETCH_PREFIX, tree, C.new_run_id()) for r in there}
+            rc, _, err = _git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=', '--', remote]
+                              + ['%s:%s' % x for x in priv.items()], timeout=timeout)
+            if rc == 0:
+                self.priv = {r: (p, _rev(repo, p)) for r, p in priv.items()}
+                break
+            for p in priv.values():
+                _drop_ref(repo, p, _rev(repo, p))
+            if not (again and NO_REF_RE.search(err)):  # the ref went away since the question
+                raise RefError('cannot fetch %s from %s: %s' % (' and '.join(there), remote, _tail(err)))
+        try:
+            for r, (p, oid) in self.priv.items():
+                if oid is None:
+                    raise RefError('the fetch of %s from %s left no private ref' % (r, remote))
+            self.tip, self.old = (self.priv.get(r, (None, None))[1] for r in refs)
+            if self.tip is not None:
+                rc, out, _ = _git(repo, ['cat-file', '-t', self.tip])
+                if rc != 0 or out.strip() != b'commit':
+                    raise RefError('%s on %s is not a commit (%s)' % (refs[0], remote, out.decode(errors='replace').strip() or 'unreadable'))
+        except RefError:
+            self.drop()
+            raise
+
+    def drop(self):
+        for p, oid in self.priv.values():
+            _drop_ref(self.repo, p, oid)
+        self.priv = {}
 
 
 class Fetched:
-    """.tip None: the remote has no such ref. .files: {mirror path: bytes, or None for an entry that is no regular file}."""
+    """.tip, .old_tip: None without the ref. .files: {mirror path: bytes, or None for an entry that is no regular file}. .records: their record bytes."""
 
-    def __init__(self, tree, remote, tip, files):
-        self.tree, self.remote, self.tip, self.files = tree, remote, tip, files
+    def __init__(self, tree, remote, tip, files, old_tip=None):
+        self.tree, self.remote, self.tip, self.files, self.old_tip = tree, remote, tip, files, old_tip
         self.mirror = C.Mirror(files)
-        self.records = list(self.mirror.records.values())
+        self.records = self.mirror.files
 
 
 def _read_tree_files(repo, tip):
@@ -167,13 +194,11 @@ def _read_tree_files(repo, tip):
 
 
 def fetch(repo, remote, tree, timeout=TIMEOUT):
-    priv, tip = _fetch_tip(repo, remote, tree, timeout)
-    if tip is None:
-        return Fetched(tree, remote, None, {})
+    tips = _Tips(repo, remote, tree, timeout)
     try:
-        return Fetched(tree, remote, tip, _read_tree_files(repo, tip))
+        return Fetched(tree, remote, tips.tip, _read_tree_files(repo, tips.tip) if tips.tip else {}, tips.old)
     finally:
-        _drop_ref(repo, priv, tip)
+        tips.drop()
 
 
 def known_records(ledger, tree, fetched=None):
@@ -186,7 +211,6 @@ def tree_prev(ledger, tree, fetched=None):
 
 
 def _read_regular(path, limit):
-    """None for a link or anything else that is no regular file."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -215,17 +239,15 @@ def _read_regular(path, limit):
 
 def _signer(data, path):
     try:
-        signer = C.strict_load(data)['runner']['signer']
-    except (ValueError, RecursionError, KeyError, TypeError) as e:
-        raise MirrorError('%s: its runner.signer cannot be read (%s)' % (path, e))
-    if not isinstance(signer, str) or not C.PRINCIPAL_RE.fullmatch(signer):
-        raise MirrorError('%s: runner.signer %r is not a principal' % (path, signer))
-    return signer
+        return C.read_record(data).obj['runner']['signer']
+    except ValueError as e:
+        raise MirrorError('%s is not readable: %s' % (path, e))
 
 
-def ledger_mirror(ledger, tree):
+def ledger_mirror(ledger, tree, need=()):
+    """need: paths below the ledger's directory that have to be there."""
     ref_name(tree)
-    out = {}
+    out, need = {}, set(need)
     try:
         found = ledger.walk(tree)
     except OSError as e:
@@ -234,11 +256,10 @@ def ledger_mirror(ledger, tree):
         data = _read_regular(f.path, C.MAX_RECORD)
         if data is None:
             continue
-        sig = _read_regular(f.path + '.sig', C.MAX_SIG)  # read after its record: a .sig is in place before its .json
-        prefix = '/'.join((f.base, f.digest, f.env, _signer(data, f.path)))
-        out[prefix + '/' + f.name] = data
-        if sig is not None:
-            out[prefix + '/' + f.name + '.sig'] = sig
+        out['/'.join((f.base, f.digest, f.env, _signer(data, f.path), f.name))] = data
+        need.discard(os.path.join(tree, f.base, f.digest, f.env, f.name))
+    if need:
+        raise MirrorError('the record %s is not in the ledger any more' % os.path.join(ledger.base, min(need)))
     return out
 
 
@@ -320,7 +341,7 @@ def _union_commit(repo, tree, tip, files):
     new_tree = _write_tree(repo, out.decode().strip() if tip else None, blobs)
     ident = ['-c', 'user.name=%s' % IDENT[0], '-c', 'user.email=%s' % IDENT[1], '-c', 'author.name=%s' % IDENT[0],
              '-c', 'author.email=%s' % IDENT[1], '-c', 'committer.name=%s' % IDENT[0], '-c', 'committer.email=%s' % IDENT[1]]
-    args = ident + ['commit-tree', '--no-gpg-sign', '-m', 'check-record/1 %s' % tree] + (['-p', tip] if tip else []) + [new_tree]
+    args = ident + ['commit-tree', '--no-gpg-sign', '-m', 'check-record/2 %s' % tree] + (['-p', tip] if tip else []) + [new_tree]
     rc, out, err = _git(repo, args)
     if rc != 0:
         raise RefError('cannot write the commit: %s' % _tail(err))
@@ -348,19 +369,6 @@ def _push(repo, remote, commit, tree, timeout):
     return 'error', _tail(err) if err.strip() else 'git push exited %d' % rc
 
 
-def _remote_value(repo, remote, tree, timeout):
-    """-> (asked, oid or None)."""
-    ref = ref_name(tree)
-    rc, out, _ = _git(repo, ['ls-remote', '--', remote, ref], timeout=timeout)
-    if rc != 0:
-        return False, None
-    for ln in out.decode('utf-8', 'replace').splitlines():
-        oid, _, name = ln.partition('\t')
-        if name == ref:
-            return True, oid
-    return True, None
-
-
 def _keep_local(repo, tree, commit):
     ref = ref_name(tree)
     cur = _rev(repo, ref)
@@ -368,7 +376,7 @@ def _keep_local(repo, tree, commit):
         return True
     if cur is not None and _git(repo, ['merge-base', '--is-ancestor', cur, commit])[0] != 0:
         return False
-    return _git(repo, ['update-ref', '-m', 'check-record/1 push', ref, commit, cur or ''])[0] == 0
+    return _git(repo, ['update-ref', '-m', 'check-record/2 push', ref, commit, cur or ''])[0] == 0
 
 
 class PushResult:
@@ -384,9 +392,9 @@ class PushResult:
                                                                                    self.conflicts, self.detail)
 
 
-def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None):
-    """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip or None, COMMIT, {mirror path: bytes added}) is asked before each push,
-    again after a lost race: a text from it stops the call with nothing pushed (`held`)."""
+def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None, need=()):
+    """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip, old tip, COMMIT, {mirror path: bytes added}) is asked before each
+    push, again after a lost race: a text from it stops the call with nothing pushed (`held`). need: as ledger_mirror takes it."""
     report = report or _stderr
     try:
         ref = ref_name(tree)
@@ -398,11 +406,12 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
     n, last = 0, ''
     while n < limit:
         n += 1
-        priv = tip = None
+        tips = tip = None
         try:
             try:
-                priv, tip = _fetch_tip(repo, remote, tree, timeout)
-                files = ledger_mirror(ledger, tree)
+                tips = _Tips(repo, remote, tree, timeout)
+                tip = tips.tip
+                files = ledger_mirror(ledger, tree, need)
                 what, val = _union_commit(repo, tree, tip, files)
             except (RefError, MirrorError, C.UsageError) as e:
                 report('%s not pushed to %s: %s' % (ref, remote, e))
@@ -421,7 +430,7 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                 except RefError as e:
                     report('%s not pushed to %s: %s' % (ref, remote, e))
                     return PushResult('failed', n, tip, detail=str(e))
-                why = judge(tip, commit, {p: data for p, data in files.items() if p not in there})
+                why = judge(tip, tips.old, commit, {p: data for p, data in files.items() if p not in there})
                 if why:
                     return PushResult('held', n, tip, detail=why)
             outcome, detail = _push(repo, remote, commit, tree, timeout)
@@ -430,9 +439,11 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                     report('%s pushed to %s, but the local %s was not moved to %s' % (ref, remote, ref, commit))
                 return PushResult('pushed', n, commit, detail=detail)
             if outcome == 'rejected':
-                asked, now = _remote_value(repo, remote, tree, timeout)
-                if asked and now != tip:  # the remote's compare-and-swap lost a race: the ref moved after the fetch
-                    outcome = 'non-ff'
+                try:
+                    if _on_server(repo, remote, [ref], timeout).get(ref) != tip:  # lost a race
+                        outcome = 'non-ff'
+                except RefError:
+                    pass
             if outcome == 'busy' and n < limit:
                 _pause(BUSY_WAIT * 2 ** (n - 1))
             if outcome not in ('non-ff', 'busy'):
@@ -440,8 +451,8 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                 return PushResult('failed', n, tip, detail=detail)
             last = detail
         finally:
-            if priv:
-                _drop_ref(repo, priv, tip)
+            if tips:
+                tips.drop()
     detail = 'refused %d times: another writer kept moving it, or its lock stays held (%s)' % (n, last)
     report('%s not pushed to %s: %s' % (ref, remote, detail))
     return PushResult('failed', n, None, detail=detail)

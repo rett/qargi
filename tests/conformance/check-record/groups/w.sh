@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group W of check-record/1: the clean check and ignored files (spec 6.5). W03 to W06 run under profile none,
+# Group W of check-record/2: the clean check and ignored files (spec 6.5). W03 to W06 run under profile none,
 # since a sandboxed clone's .git is read-only. w_run SANDBOX LINE...: run S1 with these checks; sets D, K, KR.
 # W17 is withdrawn: the private clone runs no filter driver.
 # w_jeq FILE PTR WANT: one field of a record; w_records: the record files; w_fail STEP WHY, w_pass: how the call ended.
@@ -12,16 +12,16 @@ w_run() {
   printf '%s\n' "$@" > "$CHECKS"
   D=$(digest "$CHECKS") || fail "digest.py failed on the checks file"
   K=$(keydir "$TREE_S1" "$B0" "$D" none)
-  KR=${K#"$L/check-record-1/"}
+  KR=${K#"$L/check-record-2/"}
   if [ "$sb" = none ]; then gate run --commit "$S1" --checks "$CHECKS" --sandbox none; else gate run --commit "$S1" --checks "$CHECKS"; fi
 }
-w_jeq() { expect_eq "$(jget "$1" "$2")" "$3" "$(basename "$1") $2"; }
-w_records() { ledger_files | grep -v '\.sig$'; }
+w_jeq() { expect_eq "$(rget "$1" "$2")" "$3" "$(basename "$1") $2"; }
+w_records() { ledger_files; }
 w_fail() {
   expect_status 1 fail
   expect_eq "$(w_records)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.fail.json")" "the records in the ledger"
   w_jeq "$K/0001.fail.json" /result fail
-  w_jeq "$K/0001.fail.json" /failed_step "$1"
+  w_jeq "$K/0001.fail.json" /failedStep "$1"
   w_jeq "$K/0001.fail.json" /reason "$2"
 }
 w_pass() {
@@ -130,7 +130,7 @@ fx_W16() {
   w_jeq "$K/0001.pass.json" /ignored/0/path build/C
   w_jeq "$K/0001.pass.json" /ignored/1/path build/a
   w_jeq "$K/0001.pass.json" /ignored/2/path build/b
-  expect_eq "$(jget "$K/0001.pass.json" /ignored | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))')" 3 "number of ignored entries"
+  expect_eq "$(rget "$K/0001.pass.json" /ignored | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))')" 3 "number of ignored entries"
 }
 
 # listed also when the step fails (spec 6.5, 8)

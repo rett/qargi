@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group S of the check-record/1 conformance suite: records and signatures (spec 7, 8, 9.1, 10.1 to 10.3).
+# Group S of the check-record/2 conformance suite: records and signatures (spec 7, 8, 9.1, 10.1 to 10.3).
 
 # K01: a pass; sets CHECKS and K
 s_k01() {
@@ -32,153 +32,13 @@ s_key_exit2() {
   expect_status 2 -
   expect_ledger_unchanged
 }
-# writes $FX/forge.py, which signs a pending record and its pass as another principal's gate would (spec 8, 9.2, 9.4)
-#   forge.py pair LEDGER KEYFILE REPO COMMIT CHECKS ENV SANDBOX_ID SANDBOX_SHA256
-s_forge() {
-  cat > "$FX/forge.py" <<'PY'
-import fcntl, hashlib, json, os, re, subprocess, sys, time
-
-def canon(o):
-    return json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
-
-def sha(b):
-    return hashlib.sha256(b).hexdigest()
-
-def now():
-    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-
-def git(repo, *args):
-    env = {x: v for x, v in os.environ.items() if not x.startswith('GIT_')}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
-    p = subprocess.run(['git', '-C', repo] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-    if p.returncode != 0:
-        sys.exit('forge: git %s failed: %s' % (' '.join(args), p.stderr.decode(errors='replace')))
-    return p.stdout.decode().strip()
-
-def put(path, data):
-    d, n = os.path.split(path)
-    tmp = os.path.join(d, '.crfx.%d.%s' % (os.getpid(), n))
-    with open(tmp, 'wb') as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    try:
-        os.link(tmp, path)
-    except FileExistsError:
-        os.unlink(tmp)
-        sys.exit(3)
-    os.unlink(tmp)
-
-def append(ledger, keyfile, rec):
-    root = os.path.join(ledger, 'check-record-1')
-    k = rec['key']
-    kd = os.path.join(root, k['tree'], k['base'] or 'root', k['checks_digest'], k['env'])
-    os.makedirs(kd, exist_ok=True)
-    fd = os.open(os.path.join(root, 'append.lock'), os.O_RDWR | os.O_CREAT, 0o644)
-    deadline = time.time() + 30
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            if time.time() > deadline:
-                sys.exit('forge: the append lock was not free within 30 s')
-            time.sleep(0.05)
-    names = [x for x in os.listdir(kd) if re.fullmatch(r'[0-9]{4}\.(pending|pass|fail|aborted)\.json', x)]
-    if any(int(x[:4]) == rec['seq'] for x in names):
-        sys.exit(3)
-    if rec['seq'] > 0:
-        before = [x for x in names if int(x[:4]) == rec['seq'] - 1]
-        if len(before) != 1:
-            sys.exit('forge: no single record of seq %d in %s' % (rec['seq'] - 1, kd))
-        rec['prev'] = sha(open(os.path.join(kd, before[0]), 'rb').read())
-    else:
-        rec['prev'] = None
-    head = os.path.join(root, 'HEAD')
-    if os.path.exists(head):
-        n, h, _ = open(head).read().split(' ')
-        rec['ledger_seq'], rec['ledger_prev'] = int(n) + 1, h
-    else:
-        rec['ledger_seq'], rec['ledger_prev'] = 0, None
-    known = []
-    for d, _, fs in os.walk(os.path.join(root, k['tree'])):
-        for f in fs:
-            if re.fullmatch(r'[0-9]{4}\.(pending|pass|fail|aborted)\.json', f):
-                b = open(os.path.join(d, f), 'rb').read()
-                known.append((json.loads(b), sha(b)))
-    named = {o.get('tree_prev') for o, _ in known}
-    tips = sorted((o['started'], s) for o, s in known if s not in named)
-    rec['tree_prev'] = tips[-1][1] if tips else None
-    data = canon(rec)
-    tmp = os.path.join(kd, '.crfx.sign.%d.json' % os.getpid())
-    with open(tmp, 'wb') as f:
-        f.write(data)
-    env = {x: v for x, v in os.environ.items() if x != 'SSH_AUTH_SOCK'}
-    p = subprocess.run(['ssh-keygen', '-Y', 'sign', '-n', 'check-record/1', '-f', keyfile, tmp], env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-    if p.returncode != 0:
-        sys.exit('forge: ssh-keygen -Y sign failed: %s' % p.stderr.decode(errors='replace'))
-    sig = open(tmp + '.sig', 'rb').read()
-    os.unlink(tmp)
-    os.unlink(tmp + '.sig')
-    name = '%04d.%s.json' % (rec['seq'], rec['result'])
-    put(os.path.join(kd, name + '.sig'), sig)
-    put(os.path.join(kd, name), data)
-    htmp = os.path.join(root, '.crfx.HEAD.%d' % os.getpid())
-    with open(htmp, 'w') as f:
-        f.write('%d %s %s\n' % (rec['ledger_seq'], sha(data), os.path.relpath(os.path.join(kd, name), root)))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(htmp, head)
-    os.close(fd)
-
-mode = sys.argv[1]
-if mode != 'pair':
-    sys.exit('forge: unknown mode %s' % mode)
-ledger, keyfile, repo, commit, checks, env, sbid, sbsha = sys.argv[2:10]
-commit = git(repo, 'rev-parse', '--verify', commit + '^{commit}')
-tree = git(repo, 'rev-parse', commit + '^{tree}')
-parents = git(repo, 'rev-list', '--parents', '-n', '1', commit).split()[1:]
-fmt = git(repo, 'rev-parse', '--show-object-format')
-data = open(checks, 'rb').read()
-steps, ignored = [], []
-for line in data.decode('ascii').split('\n'):
-    if line == '' or line.startswith('#'):
-        continue
-    if line.startswith('!ignored '):
-        ignored.append(line[len('!ignored '):])
-        continue
-    name, _, command = line.partition(' ')
-    steps.append({'name': name, 'command': command, 'result': 'not-run', 'exit': None, 'seconds': None, 'reason': None})
-fsha = sha(data)
-signer = open(keyfile + '.pub').read().split()[2]
-pending = {
-    'schema': 'check-record/1', 'seq': 0, 'run_id': os.urandom(16).hex(), 'result': 'pending',
-    'key': {'tree': tree, 'base': parents[0] if parents else None,
-            'checks_digest': sha(canon({'file_sha256': fsha, 'pins': [], 'schema': 'check-record/1'})), 'env': env},
-    'subject': {'commit': commit, 'parents': parents, 'object_format': fmt},
-    'checks': {'file_sha256': fsha, 'pins': [], 'ignored_paths': ignored},
-    'steps': steps, 'failed_step': None, 'reason': None, 'ignored': [],
-    'runner': {'host': 'crfx-forged', 'sandbox': {'id': sbid, 'sha256': sbsha}, 'shell': 'bash -e -o pipefail -c',
-               'signer': signer, 'tool': 'crfx-forge/1'},
-    'started': now(), 'ended': None, 'log': None,
-}
-append(ledger, keyfile, dict(pending))
-final = json.loads(json.dumps(pending))
-final.update(seq=1, result='pass', ended=now(), log={'sha256': sha(b''), 'bytes': 0})
-for s in final['steps']:
-    s.update(result='pass', exit=0, seconds=0)
-append(ledger, keyfile, final)
-PY
-}
 # S3 (base S1) adds k-other to its own allowed_signers; the ledger gets a pending record and a pass for S3, signed by k-other. Sets CHECKS and K
 s_s3() {
   mkfixrepo
   S3=$(mkc "$REPO" "$S1" 'adds k-other to the signers' ".check-record/allowed_signers=$(cr_signers_line k-good)\n$(cr_signers_line k-other)\n") || fail "cannot make S3"
   mkchecks 'a true\n'
   K=$(keydir "$(treeof "$S3")" "$S1" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
-  s_forge
-  python3 -I "$FX/forge.py" pair "$L" "$KEY2" "$REPO" "$S3" "$CHECKS" none fix "$SHA_FIX" || fail "the harness could not write the k-other records"
+  python3 -IB "$CR_DIR/record.py" pair "$L" "$KEY2" "$REPO" "$S3" "$CHECKS" none fix "$SHA_FIX" || fail "the harness could not write the k-other records"
   expect_file "$K/0001.pass.json"
   # the records are valid under a trust set of both keys: the refusal of S11 is the trust set's, not a bad record
   D=$FX/trust
@@ -191,28 +51,32 @@ s_s3() {
 }
 
 
-# S01: canonical JSON (spec 7), no trailing LF
+# S01: statement document, 2
 fx_S01() {
   local f
   s_k01
   for f in $(s_records "$K"); do
-    is_canonical "$f" || fail "$(basename "$f") is not the canonical JSON of its parse"
+    python3 -IB "$CR_DIR/record.py" statement "$f" > "$FX/s-body" || fail "$(basename "$f") carries no statement"
+    is_canonical "$FX/s-body" || fail "the statement of $(basename "$f") is not the canonical JSON of its parse"
+    printf '{"payload":"%s","payloadType":"application/vnd.in-toto+json","signatures":[{"keyid":"","sig":"%s"}]}' "$(base64 -w0 < "$FX/s-body")" \
+      "$(python3 -IB "$CR_DIR/record.py" signature "$f" | base64 -w0)" | cmp -s - "$f" || fail "$(basename "$f") is not the envelope of its statement and signature"
     [ "$(tail -c 1 "$f" | od -An -c | tr -d ' ')" != '\n' ] || fail "$(basename "$f") ends in a LF"
   done
   cr_verify key --ledger "$L" --tree "$TREE_S1" --base "$B0" --digest "$(digest "$CHECKS")" --env none --repo "$REPO"
   [ "$CR_VRC" = 0 ] || fail "the reference verifier does not accept the records (exit $CR_VRC): $(cr_vtail)"
 }
 
-# S02: exactly the fields of spec 8 and types, with the consistency rules
+# S02: statement document, 3
 fx_S02() {
   local f kd d
   s_k01
   s_r01
   for kd in "$K" "$KR"; do
     for f in $(s_records "$kd"); do
-      python3 -I - "$f" <<'PY' || fail "$(basename "$f") does not hold exactly the fields of spec 8"
+      python3 -IB "$CR_DIR/record.py" statement "$f" > "$FX/s-body" && python3 -I - "$FX/s-body" <<'PY' || fail "$(basename "$f") does not hold exactly the fields of the statement document"
 import json, re, sys
-r = json.load(open(sys.argv[1], 'rb'))
+s = json.load(open(sys.argv[1], 'rb'))
+r = s['predicate'] if isinstance(s.get('predicate'), dict) else {}
 hex64 = lambda v: isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) is not None
 oid = lambda v: isinstance(v, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', v) is not None
 stamp = lambda v: isinstance(v, str) and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v) is not None
@@ -221,40 +85,43 @@ bad = []
 def want(cond, why):
     if not cond:
         bad.append(why)
-want(set(r) == {'schema', 'seq', 'prev', 'ledger_seq', 'ledger_prev', 'tree_prev', 'run_id', 'result', 'key', 'subject', 'checks',
-                'steps', 'failed_step', 'reason', 'ignored', 'runner', 'started', 'ended', 'log'}, 'top-level fields %s' % sorted(r))
+want(set(s) == {'_type', 'subject', 'predicateType', 'predicate'}, 'statement fields %s' % sorted(s))
+want(s.get('_type') == 'https://in-toto.io/Statement/v1', '_type')
+want(s.get('predicateType') == 'https://qargi.rettware.com/check-record/v2', 'predicateType')
+subject = s.get('subject')
+want(isinstance(subject, list) and len(subject) == 1 and isinstance(subject[0], dict) and set(subject[0]) == {'digest'}
+     and isinstance(subject[0]['digest'], dict) and set(subject[0]['digest']) == {'gitCommit'} and oid(subject[0]['digest']['gitCommit']), 'subject')
+want(set(r) == {'seq', 'prev', 'ledgerSeq', 'ledgerPrev', 'treePrev', 'runId', 'result', 'key', 'parents', 'checks',
+                'steps', 'failedStep', 'reason', 'ignored', 'runner', 'startedAt', 'endedAt', 'log'}, 'predicate fields %s' % sorted(r))
 if not bad:
-    want(r['schema'] == 'check-record/1', 'schema')
     want(integer(r['seq']) and 0 <= r['seq'] <= 9999, 'seq')
-    want(integer(r['ledger_seq']) and r['ledger_seq'] >= 0, 'ledger_seq')
-    for f in ('prev', 'ledger_prev', 'tree_prev'):
+    want(integer(r['ledgerSeq']) and r['ledgerSeq'] >= 0, 'ledgerSeq')
+    for f in ('prev', 'ledgerPrev', 'treePrev'):
         want(r[f] is None or hex64(r[f]), f)
-    want(isinstance(r['run_id'], str) and re.fullmatch(r'[0-9a-f]{32}', r['run_id']) is not None, 'run_id')
+    want(isinstance(r['runId'], str) and re.fullmatch(r'[0-9a-f]{32}', r['runId']) is not None, 'runId')
     want(r['result'] in ('pending', 'pass', 'fail', 'aborted'), 'result')
     k = r['key']
-    want(isinstance(k, dict) and set(k) == {'tree', 'base', 'checks_digest', 'env'} and oid(k['tree'])
-         and (k['base'] is None or oid(k['base'])) and hex64(k['checks_digest']) and isinstance(k['env'], str), 'key')
-    s = r['subject']
-    want(isinstance(s, dict) and set(s) == {'commit', 'parents', 'object_format'} and oid(s['commit'])
-         and isinstance(s['parents'], list) and all(oid(p) for p in s['parents']) and s['object_format'] in ('sha1', 'sha256'), 'subject')
+    want(isinstance(k, dict) and set(k) == {'tree', 'base', 'checksDigest', 'env'} and oid(k['tree'])
+         and (k['base'] is None or oid(k['base'])) and hex64(k['checksDigest']) and isinstance(k['env'], str), 'key')
+    want(isinstance(r['parents'], list) and all(oid(p) for p in r['parents']), 'parents')
     c = r['checks']
-    want(isinstance(c, dict) and set(c) == {'file_sha256', 'pins', 'ignored_paths'} and hex64(c['file_sha256'])
+    want(isinstance(c, dict) and set(c) == {'fileSha256', 'pins', 'ignoredPaths'} and hex64(c['fileSha256'])
          and isinstance(c['pins'], list) and all(isinstance(p, dict) and set(p) == {'name', 'sha256'} for p in c['pins'])
-         and isinstance(c['ignored_paths'], list) and all(isinstance(p, str) for p in c['ignored_paths']), 'checks')
+         and isinstance(c['ignoredPaths'], list) and all(isinstance(p, str) for p in c['ignoredPaths']), 'checks')
     want(isinstance(r['steps'], list) and len(r['steps']) > 0 and all(
         isinstance(x, dict) and set(x) == {'name', 'command', 'result', 'exit', 'seconds', 'reason'} and isinstance(x['name'], str)
         and isinstance(x['command'], str) and x['result'] in ('pass', 'fail', 'not-run') and (x['exit'] is None or integer(x['exit']))
         and (x['seconds'] is None or integer(x['seconds'])) and (x['reason'] is None or isinstance(x['reason'], str))
         for x in r['steps']), 'steps')
-    want(r['failed_step'] is None or isinstance(r['failed_step'], str), 'failed_step')
+    want(r['failedStep'] is None or isinstance(r['failedStep'], str), 'failedStep')
     want(r['reason'] is None or isinstance(r['reason'], str), 'reason')
     want(isinstance(r['ignored'], list) and all(isinstance(e, dict) and set(e) == {'path', 'type', 'sha256'} for e in r['ignored']), 'ignored')
     u = r['runner']
     want(isinstance(u, dict) and set(u) == {'host', 'sandbox', 'shell', 'signer', 'tool'} and isinstance(u['sandbox'], dict)
          and set(u['sandbox']) == {'id', 'sha256'} and hex64(u['sandbox']['sha256']) and all(isinstance(u[x], str) for x in
          ('host', 'shell', 'signer', 'tool')), 'runner')
-    want(stamp(r['started']), 'started')
-    want(r['ended'] is None or stamp(r['ended']), 'ended')
+    want(stamp(r['startedAt']), 'startedAt')
+    want(r['endedAt'] is None or stamp(r['endedAt']), 'endedAt')
     want(r['log'] is None or (isinstance(r['log'], dict) and set(r['log']) == {'sha256', 'bytes'} and hex64(r['log']['sha256'])
          and integer(r['log']['bytes'])), 'log')
 if bad:
@@ -263,7 +130,7 @@ PY
     done
   done
   for kd in "$K" "$KR"; do
-    d=${kd#"$L"/check-record-1/}
+    d=${kd#"$L"/check-record-2/}
     IFS=/ read -r _ _ dg _ <<<"$d"
     cr_verify key --ledger "$L" --tree "$TREE_S1" --base "$B0" --digest "$dg" --env none --repo "$REPO"
     [ "$CR_VRC" = 0 ] || fail "the reference verifier does not accept the records of $d (exit $CR_VRC): $(cr_vtail)"
@@ -271,19 +138,21 @@ PY
       printf '%s\n' "$CR_VOUT" | grep -qx "ok $(basename "$f")" || fail "the reference verifier does not accept $(basename "$f"): $(cr_vtail)"
     done
   done
-  expect_eq "$(jget "$K/0001.pass.json" /result)" pass "/result of 0001.pass.json"
-  expect_eq "$(jget "$KR/0001.fail.json" /result)" fail "/result of R01's 0001.fail.json"
-  expect_eq "$(jget "$KR/0001.fail.json" /failed_step)" a "/failed_step of R01's 0001.fail.json"
+  expect_eq "$(rget "$K/0001.pass.json" /result)" pass "/result of 0001.pass.json"
+  expect_eq "$(rget "$KR/0001.fail.json" /result)" fail "/result of R01's 0001.fail.json"
+  expect_eq "$(rget "$KR/0001.fail.json" /failedStep)" a "/failedStep of R01's 0001.fail.json"
 }
 
-# S03: the chain of seq and prev
 fx_S03() {
   s_k01
-  expect_eq "$(jget "$K/0000.pending.json" /seq)" 0 "/seq of 0000.pending.json"
-  expect_eq "$(jget "$K/0000.pending.json" /prev)" null "/prev of 0000.pending.json"
-  expect_eq "$(jget "$K/0001.pass.json" /seq)" 1 "/seq of 0001.pass.json"
-  expect_eq "$(jget "$K/0001.pass.json" /prev)" "$(sha256_file "$K/0000.pending.json")" "/prev of 0001.pass.json"
+  expect_eq "$(rget "$K/0000.pending.json" /seq)" 0 "/seq of 0000.pending.json"
+  expect_eq "$(rget "$K/0000.pending.json" /prev)" null "/prev of 0000.pending.json"
+  expect_eq "$(rget "$K/0001.pass.json" /seq)" 1 "/seq of 0001.pass.json"
+  expect_eq "$(rget "$K/0001.pass.json" /prev)" "$(rhash "$K/0000.pending.json")" "/prev of 0001.pass.json"
 }
+
+# NAMESPACE PRINCIPAL SIGNERS FILE: the signature in $FX/s-sig over FILE
+s_verify() { env -u SSH_AUTH_SOCK ssh-keygen -Y verify -n "$1" -I "$2" -f "$FX/$3" -s "$FX/s-sig" < "$FX/$4" >/dev/null 2>&1; }
 
 # S04: signature namespace (spec 10.2); the second check's signers line restricts no namespace, so it fails on the signature's own
 fx_S04() {
@@ -294,14 +163,13 @@ fx_S04() {
   read -r typ blob _ < "$KEY.pub" || fail "cannot read k-good.pub"
   printf 'qargi-00000000000000a1 %s %s\n' "$typ" "$blob" > "$FX/signers-open"
   for f in $(s_records "$K"); do
-    p=$(jget "$f" /runner/signer)
-    env -u SSH_AUTH_SOCK ssh-keygen -Y verify -n check-record/1 -I "$p" -f "$FX/signers" -s "$f.sig" < "$f" >/dev/null 2>&1 \
-      || fail "$(basename "$f").sig does not verify in namespace check-record/1"
-    env -u SSH_AUTH_SOCK ssh-keygen -Y verify -n check-record/1 -I "$p" -f "$FX/signers-open" -s "$f.sig" < "$f" >/dev/null 2>&1 \
-      || fail "$(basename "$f").sig does not verify in namespace check-record/1 against an unrestricted signers line"
-    if env -u SSH_AUTH_SOCK ssh-keygen -Y verify -n qargi-marshal -I "$p" -f "$FX/signers-open" -s "$f.sig" < "$f" >/dev/null 2>&1; then
-      fail "$(basename "$f").sig verifies in namespace qargi-marshal"
-    fi
+    p=$(rget "$f" /runner/signer)
+    python3 -IB "$CR_DIR/record.py" statement "$f" > "$FX/s-body" && python3 -IB "$CR_DIR/record.py" signature "$f" > "$FX/s-sig" || fail "$(basename "$f") is no envelope"
+    { printf 'DSSEv1 28 application/vnd.in-toto+json %d ' "$(wc -c < "$FX/s-body")"; cat "$FX/s-body"; } > "$FX/s-pae"
+    s_verify check-record/2 "$p" signers s-pae || fail "the signature of $(basename "$f") does not verify in namespace check-record/2"
+    s_verify check-record/2 "$p" signers-open s-pae || fail "the signature of $(basename "$f") does not verify in namespace check-record/2 against an unrestricted signers line"
+    ! s_verify qargi-marshal "$p" signers-open s-pae || fail "the signature of $(basename "$f") verifies in namespace qargi-marshal"
+    ! s_verify check-record/2 "$p" signers s-body || fail "the signature of $(basename "$f") verifies over the bare statement"
   done
 }
 
@@ -312,11 +180,10 @@ fx_S05() {
   c=$(awk '{print $3}' "$KEY.pub")
   expect_eq "$c" qargi-00000000000000a1 "the comment of k-good.pub"
   for f in $(s_records "$K"); do
-    expect_eq "$(jget "$f" /runner/signer)" "$c" "/runner/signer of $(basename "$f")"
+    expect_eq "$(rget "$f" /runner/signer)" "$c" "/runner/signer of $(basename "$f")"
   done
 }
 
-# S06: key missing
 fx_S06() {
   mkfixrepo
   s_key_exit2 --key "$FX/keys/nofile"
@@ -329,7 +196,6 @@ fx_S07() {
   s_key_exit2
 }
 
-# S08: key not in signers (spec 10.3)
 fx_S08() {
   mkfixrepo
   s_key_exit2 --key "$KEY2"
@@ -367,7 +233,6 @@ fx_S11() {
   expect_status 1 invalid
 }
 
-# S12: trust override
 fx_S12() {
   s_s3
   # shellcheck disable=SC2034  # FX_TRUST is read by the hooks of lib.sh
@@ -376,15 +241,13 @@ fx_S12() {
   expect_status 0 pass
 }
 
-# S13: log hash
 fx_S13() {
   s_k01
   expect_file "$K/0000.log"
-  expect_eq "$(jget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
-  expect_eq "$(jget "$K/0001.pass.json" /log/bytes)" "$(stat -c %s "$K/0000.log")" "/log/bytes"
+  expect_eq "$(rget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
+  expect_eq "$(rget "$K/0001.pass.json" /log/bytes)" "$(stat -c %s "$K/0000.log")" "/log/bytes"
 }
 
-# S14: key path from CHECK_RECORD_KEY
 fx_S14() {
   local K
   mkfixrepo
@@ -395,10 +258,10 @@ fx_S14() {
   gate_raw run --repo "$REPO" --ledger "$L" --profiles "$P" --private-root "$PR" --sandbox fix --commit "$S1" --checks "$CHECKS"
   unset CHECK_RECORD_KEY
   expect_status 0 pass
-  expect_eq "$(jget "$K/0001.pass.json" /runner/signer)" qargi-00000000000000a1 "/runner/signer"
+  expect_eq "$(rget "$K/0001.pass.json" /runner/signer)" qargi-00000000000000a1 "/runner/signer"
 }
 
-fx_S15() { # ERRATA.md E4 condition 6: the log keeps all output though a step empties it
+fx_S15() { # spec 6.3: the log keeps all output though a step empties it
   local line
   mkfixrepo
   mkchecks 'a echo from-a\nb echo from-b; : > /proc/self/fd/1; truncate -s 0 /proc/self/fd/1 2>/dev/null || true; echo again-b > /dev/stdout\n'
@@ -408,5 +271,25 @@ fx_S15() { # ERRATA.md E4 condition 6: the log keeps all output though a step em
   for line in from-a from-b again-b; do
     grep -qx "$line" "$K/0000.log" || fail "the log does not hold '$line': $(cr_tail "$K/0000.log")"
   done
-  expect_eq "$(jget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
+  expect_eq "$(rget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
+}
+
+# a trust set where the order of two lines could decide, or with a line of version 1, is no trust set (spec 9.5 and 10.3)
+fx_S16() {
+  local base s typ blob i
+  local -a bad
+  mkfixrepo
+  mkchecks 'a true\n'
+  read -r typ blob _ < "$KEY.pub" || fail "cannot read k-good.pub"
+  bad=("$(cr_signers_line k-good)\nzeta namespaces=\"check-record/2\" $typ $blob\n"
+    "qargi-00000000000000a1 namespaces=\"check-record/1\" $typ $blob\n"
+    "qargi-00000000000000a1 namespaces=\"check-record/1,check-record/2\" $typ $blob\n"
+    "qargi-00000000000000a1 $typ $blob\n")
+  for i in "${bad[@]}"; do
+    base=$(mkc "$REPO" "$B0" 'another trust set' ".check-record/allowed_signers=$i") && s=$(mkc "$REPO" "$base" 'on it' 'x.txt=x\n') || fail "cannot make the commits"
+    snap_ledger
+    gate run --commit "$s" --checks "$CHECKS"
+    [ "$RC" = 2 ] && [ -z "$WORD" ] || fail "exit $RC, status '${STATUS:--}', wanted 2 and no status line with the signers: $i"
+    expect_ledger_unchanged
+  done
 }

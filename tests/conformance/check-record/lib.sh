@@ -1,4 +1,4 @@
-# Fixture library of the check-record/1 conformance suite (README.md), sourced by run.sh and groups/*.sh. A fixture fx_<ID> ends by returning 0 (ok),
+# Fixture library of the check-record/2 conformance suite (README.md), sourced by run.sh and groups/*.sh. A fixture fx_<ID> ends by returning 0 (ok),
 # or with fail, skip or unscored. It runs in a fresh bash with set -u and no set -e, so each step needs its own `|| fail`.
 # The group files read the variables set here, so SC2034 is off for the whole file.
 # shellcheck shell=bash disable=SC2034
@@ -11,7 +11,6 @@
 : "${FX_NOHOOK:=}"
 : "${FX_TRUST:=}"
 
-# the built-in profiles of spec 6.4
 SHA_NONE=e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe
 SHA_DEFAULT=aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac
 SHA_FIX=569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3
@@ -27,9 +26,8 @@ fx_result() {
 # also from a subshell: the main shell has a TERM trap that exits
 fx_die() { kill -TERM "${FX_PID:-$$}" 2>/dev/null || :; exit 1; }
 fail() { fx_result notok - "$*"; fx_die; }
-# a missing tool or uid; counts toward "conformant without sandbox" in groups Z and T and wherever a sandbox profile is used
+# a missing tool or uid; counts as a sandbox skip only in groups Z and T and under a sandbox profile
 skip() { if [ "${FX_SANDBOXED:-1}" = 1 ]; then fx_result skip plain "$*"; else fx_result skip plain0 "$*"; fi; fx_die; }
-# the sandbox capability is missing: always counts toward "conformant without sandbox"
 skip_cap() { fx_result skip cap "$*"; fx_die; }
 # not applicable on this host by design: never counts
 skip_na() { fx_result skip na "$*"; fx_die; }
@@ -109,6 +107,16 @@ else:
     sys.stdout.write(json.dumps(cur, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
 ' "$1" "$2"
 }
+
+# rget FILE POINTER: a value of a record's predicate, printed like jget prints it
+rget() { python3 -IB "$CR_DIR/record.py" get "$1" "$2"; }
+# not the sha256 of the file
+rhash() { python3 -IB "$CR_DIR/record.py" hash "$1"; }
+rcommit() { python3 -IB "$CR_DIR/record.py" commit "$1"; }
+# FILE CODE [KEYFILE]: change the record (the statement is s, its predicate r) and sign it again
+redit() { python3 -IB "$CR_DIR/record.py" edit "${3:-$KEY}" "$1" "$2" || fail "cannot change $(basename "$1")"; }
+# KIND FILE [KEYFILE]; the kinds: record.py damages
+rdamage() { python3 -IB "$CR_DIR/record.py" damage "$1" "${3:-$KEY}" "$2" || fail "cannot damage $(basename "$2"): $1"; }
 
 is_canonical() {
   python3 -I -c '
@@ -236,7 +244,7 @@ treeof() { cr_git -C "${2:-$REPO}" rev-parse "$1^{tree}"; }
 cr_signers_line() {
   local typ key comment
   read -r typ key comment < "$CR_KEYS/$1.pub" || return 1
-  printf '%s namespaces="check-record/1" %s %s' "$comment" "$typ" "$key"
+  printf '%s namespaces="check-record/2" %s %s' "$comment" "$typ" "$key"
 }
 # DIR [sha1|sha256]: B0 is the base with the trust set, S1 its child. The oids are the same on every host for one object format.
 mkrepo() {
@@ -293,7 +301,7 @@ mkremote() {
 }
 
 # TREE BASE DIGEST ENV [LEDGER]; BASE is an oid or "root"
-keydir() { printf '%s/check-record-1/%s/%s/%s/%s' "${5:-$L}" "$1" "$2" "$3" "$4"; }
+keydir() { printf '%s/check-record-2/%s/%s/%s/%s' "${5:-$L}" "$1" "$2" "$3" "$4"; }
 
 digest() {
   local f=$1 p; shift
@@ -308,7 +316,7 @@ profile() {
 }
 
 ledger_files() {
-  local d=${1:-$L}/check-record-1
+  local d=${1:-$L}/check-record-2
   [ -d "$d" ] || return 0
   find "$d" -type f ! -name lock ! -name '*.log' ! -name append.lock ! -name HEAD ! -name '.*' -printf '%P\n' | LC_ALL=C sort
 }
@@ -320,33 +328,41 @@ expect_ledger_unchanged() {
   [ "$now" = "$SNAP" ] || fail "the ledger changed: was [$(printf '%s' "$SNAP" | tr '\n' ' ')], now [$(printf '%s' "$now" | tr '\n' ' ')]"
 }
 
-# TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR, changed by the python CODE (the record is r), signed again and planted as
-# the first commit of the record ref: what a signer that breaks the rules can write
+# TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR, changed by CODE (as in redit) and planted as the first commit of the ref
 plant_forged() {
-  local tree=$1 k=$2 prefix=$3 key=$4 code=$5 n t c dir=$FX/forged
-  rm -rf "$dir" "$FX/forged-index"; mkdir -p "$dir" || fail "cannot make $dir"
-  python3 -I -c '
-import hashlib, json, os, sys
-src, dst, code = sys.argv[1:4]
+  local tree=$1 k=$2 prefix=$3 key=$4 code=$5 n dir=$FX/forged
+  local -a files=()
+  mkdir -p "$dir" || fail "cannot make $dir"
+  python3 -IB - "$CR_DIR" "$k" "$dir" "$key" "$code" 2>"$FX/forged.err" <<'PY' || fail "cannot rewrite the records: $(cr_tail "$FX/forged.err")"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import record
+src, dst, key, code = sys.argv[2:6]
 old = new = None
 for name in ("0000.pending.json", "0001.pass.json"):
-    data = open(os.path.join(src, name), "rb").read()
-    r = json.loads(data)
-    r = {k: new if old is not None and v == old else v for k, v in r.items()}
-    exec(code, {"r": r})
-    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
-    open(os.path.join(dst, name), "wb").write(out)
-    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
-' "$k" "$dir" "$code" 2>"$FX/forged.err" || fail "cannot rewrite the records: $(cr_tail "$FX/forged.err")"
-  GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
-  for n in 0000.pending.json 0001.pass.json; do
-    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$key" "$dir/$n" >/dev/null 2>"$FX/forged.err" || fail "cannot sign $n: $(cr_tail "$FX/forged.err")"
-    for t in "$n" "$n.sig"; do
-      GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$prefix/$t" || fail "cannot plant $t"
-    done
+    s, was = record.load(os.path.join(src, name))
+    r = s["predicate"]
+    for f in ("prev", "ledgerPrev", "treePrev"):
+        if old is not None and r[f] == old:
+            r[f] = new
+    exec(code, {"s": s, "r": r})
+    body = record.canonical(s)
+    record.replace(os.path.join(dst, name), record.signed(body, key))
+    old, new = was, record.sha(body)
+PY
+  for n in 0000.pending.json 0001.pass.json; do files+=("$prefix/$n=$dir/$n"); done
+  plant_ref "refs/check-record/2/$tree" "check-record/2 $tree" - "${files[@]}"
+}
+# REF MESSAGE PARENT|- [PATH=FILE]...: a commit on the remote with these files only, and REF at it. Sets PLANTED.
+plant_ref() {
+  local ref=$1 msg=$2 parent=$3 idx=$FX/plant-index.$RANDOM$RANDOM spec t; shift 3
+  GIT_INDEX_FILE=$idx cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
+  for spec in "$@"; do
+    GIT_INDEX_FILE=$idx cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "${spec#*=}"),${spec%%=*}" || fail "cannot plant ${spec%%=*}"
   done
-  t=$(GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
-    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+  t=$(GIT_INDEX_FILE=$idx cr_git -C "$REM" write-tree) || fail "cannot write the tree of $ref"
+  if [ "$parent" = - ]; then PLANTED=$(mkct "$REM" "$t" "$msg"); else PLANTED=$(mkct "$REM" "$t" "$msg" "$parent"); fi
+  [ -n "$PLANTED" ] && cr_git -C "$REM" update-ref "$ref" "$PLANTED" || fail "cannot plant $ref"
 }
 
 cr_has_opt() {
@@ -389,7 +405,7 @@ cr_status() {
   STATUS=; WORD=; ST_TREE=; ST_BASE=; ST_DIGEST=; ST_ENV=; GC_REMOVED=; GC_KEPT=
   [ -s "$OUT" ] || return 0
   STATUS=$(tail -n 1 "$OUT")
-  local re='^check-record/1 ([a-z-]+)( .*)?$' kv
+  local re='^check-record/2 ([a-z-]+)( .*)?$' kv
   [[ $STATUS =~ $re ]] || return 0
   WORD=${BASH_REMATCH[1]}
   for kv in ${BASH_REMATCH[2]:-}; do
@@ -466,7 +482,7 @@ cr_vword() { printf '%s\n' "$CR_VOUT" | sed -n 's/^verdict \(pass\|fail\|none\|b
 cr_hook_keys() {
   local led=$1 root kd rel t b d e w
   local -a extra=()
-  root=$led/check-record-1
+  root=$led/check-record-2
   [ -z "$FX_TRUST" ] || extra=(--trust "$FX_TRUST")
   while IFS= read -r kd; do
     compgen -G "$kd/*.json" >/dev/null || continue
@@ -495,12 +511,22 @@ fx_hooks() {
   [ -f "$CR_VERIFY" ] || { note "verify-record.py is absent: the record hooks are skipped"; return 0; }
   local led
   for led in "$L" "$L2"; do
-    [ -d "$led/check-record-1" ] || continue
+    [ -d "$led/check-record-2" ] || continue
     [ "$FX_NOHOOK" = key ] || cr_hook_keys "$led"
     case ${FX_ID:-} in N06|N08) ;; *) [ "$FX_NOHOOK" = audit ] || cr_hook_audit "$led";; esac
   done
   return 0
 }
+
+# VERSION TREE: what the server answers for that record ref
+cr_ref_id() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/$1/$2" 2>/dev/null || echo none; }
+# CI-REPO COMMIT OPTION...: the verifier refuses an option given twice
+cr_ci() {
+  local ci=$1 c=$2 t; shift 2
+  t=$(cr_git --no-replace-objects -C "$ci" rev-parse "$c^{tree}") || fail "$c is not in the CI repository"
+  python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$c" --require-objects --record-ref "$(cr_ref_id 2 "$t")" --old-record-ref "$(cr_ref_id 1 "$t")" "$@" 2>&1 </dev/null
+}
+cr_ci_fetch() { cr_git -C "$1" fetch -q --prune "$REM" '+refs/check-record/1/*:refs/check-record/1/*' '+refs/check-record/2/*:refs/check-record/2/*'; }
 
 # Sets FX, W (entered), REPO, L, L2 (ledgers, not created), P (profiles), PR (private root), KEYDIR, KEY (k-good), KEY2 (k-other) and REM.
 

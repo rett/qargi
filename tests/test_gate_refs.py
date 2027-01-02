@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""lib/gate_refs.py, the record refs of the check-record/1 gate, against a local bare remote whose hook takes only a fast-forward of the record ref.
+"""lib/gate_refs.py, the record refs of the check-record/2 gate, against a local bare remote whose hook takes only a fast-forward of the record ref.
 Skips when ssh-keygen or git is not installed.
 Run: python3 tests/test_gate_refs.py"""
 import hermetic  # first: scrubs the caller's environment
-import os, shutil, subprocess, sys, tempfile, threading, unittest
+import base64, json, os, shutil, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +20,7 @@ HOOK = r'''#!/bin/sh
 while read -r old new ref; do
   printf '%s %s %s\n' "$old" "$new" "$ref" >> "$LOG"
   if [ -e "$FLAG" ]; then echo "test hook: every push is rejected" >&2; exit 1; fi
-  case "$ref" in refs/check-record/1/*) ;; *) echo "test hook: not a record ref: $ref" >&2; exit 1 ;; esac
+  case "$ref" in refs/check-record/2/*) ;; *) echo "test hook: not a record ref: $ref" >&2; exit 1 ;; esac
   case "$new" in *[!0]*) ;; *) echo "test hook: a delete" >&2; exit 1 ;; esac
   case "$old" in
     *[!0]*) git merge-base --is-ancestor "$old" "$new" || { echo "test hook: not a fast-forward" >&2; exit 1; } ;;
@@ -57,6 +57,14 @@ def git_rc(repo, *args):
                           timeout=60).returncode
 
 
+def body(data):
+    return base64.b64decode(json.loads(data)['payload'])
+
+
+def pred(data):
+    return json.loads(body(data))['predicate']
+
+
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'wb') as f:
@@ -91,7 +99,8 @@ class World:
         self.b0 = self.commit(b0_files, [self.r0], 'B0')
         self.s1 = self.commit(dict(b0_files, **{'a.txt': b'a\n'}), [self.b0], 'S1')
         self.tree = git(self.repo, 'rev-parse', self.s1 + '^{tree}')
-        self.ref = 'refs/check-record/1/' + self.tree
+        self.ref = 'refs/check-record/2/' + self.tree
+        self.old = 'refs/check-record/1/' + self.tree
         git(self.repo, 'update-ref', 'refs/heads/main', self.b0)
         git(self.repo, 'update-ref', 'refs/heads/topic', self.s1)
         git(self.repo, 'update-ref', 'refs/tags/t0', self.b0)
@@ -198,7 +207,7 @@ class World:
         base = os.path.join(self.ledger[principal].base, self.tree)
         for dirpath, _, names in os.walk(base):
             for name in names:
-                if C.REC_NAME_RE.fullmatch(name) or C.SIG_NAME_RE.fullmatch(name):
+                if C.REC_NAME_RE.fullmatch(name):
                     rel = os.path.relpath(dirpath, base).split(os.sep)
                     with open(os.path.join(dirpath, name), 'rb') as f:
                         out['/'.join(rel + [principal, name])] = f.read()
@@ -210,7 +219,7 @@ class World:
         with open(self.log) as f:
             return [ln.split() for ln in f.read().splitlines()]
 
-    def plant(self, files, parents=()):
+    def plant(self, files, parents=(), ref=None):
         """Sets the remote's record ref directly: no push, no hook."""
         idx = os.path.join(self.tmp, 'plant-index')
         if os.path.exists(idx):
@@ -220,8 +229,11 @@ class World:
             git(self.rem, 'update-index', '--add', '--cacheinfo', '100644,%s,%s' % (oid, path), GIT_INDEX_FILE=idx)
         tree = git(self.rem, 'write-tree', GIT_INDEX_FILE=idx)
         c = self.commit(None, list(parents), 'planted', repo=self.rem, tree=tree)
-        git(self.rem, 'update-ref', self.ref, c)
+        git(self.rem, 'update-ref', ref or self.ref, c)
         return c
+
+    def gone(self):
+        return git_rc(self.rem, 'update-ref', '-d', self.ref)
 
     def pushes(self):
         return [args for _, args in self.calls if args and args[0] == 'push']
@@ -231,19 +243,19 @@ class World:
             self.tc.assertEqual(args[1:1 + len(G.PUSH_OPTIONS)], list(G.PUSH_OPTIONS))
             self.tc.assertEqual(args[1 + len(G.PUSH_OPTIONS)], '--')
             refspec = args[-1]
-            self.tc.assertRegex(refspec, r'^[0-9a-f]{40,64}:refs/check-record/1/[0-9a-f]{40,64}$')
+            self.tc.assertRegex(refspec, r'^[0-9a-f]{40,64}:refs/check-record/2/[0-9a-f]{40,64}$')
             for a in args:
                 self.tc.assertFalse(a.startswith('+') or a.startswith('--force') or a in ('-f', '--delete', '-d', '--mirror', '--all',
                                                                                           '--tags', '--prune'), args)
         for line in self.hook_log():
-            self.tc.assertTrue(line[2].startswith('refs/check-record/1/'), line)
+            self.tc.assertTrue(line[2].startswith('refs/check-record/2/'), line)
             self.tc.assertNotEqual(line[1].strip('0'), '', line)
 
 
 class Names(unittest.TestCase):
     def test_ref_name(self):
-        self.assertEqual(G.ref_name('a' * 40), 'refs/check-record/1/' + 'a' * 40)
-        self.assertEqual(G.ref_name('b' * 64), 'refs/check-record/1/' + 'b' * 64)
+        self.assertEqual(G.ref_name('a' * 40), 'refs/check-record/2/' + 'a' * 40)
+        self.assertEqual(G.ref_name('b' * 64), 'refs/check-record/2/' + 'b' * 64)
         for bad in ('', 'a' * 39, 'A' * 40, 'a' * 41, '../' + 'a' * 40, None, 'a' * 40 + '\n'):
             with self.assertRaises(ValueError):
                 G.ref_name(bad)
@@ -257,26 +269,27 @@ class Names(unittest.TestCase):
 
     def test_push_guard(self):
         oid, tree = 'c' * 40, 'd' * 40
-        good = ['push'] + list(G.PUSH_OPTIONS) + ['--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)]
+        good = ['push'] + list(G.PUSH_OPTIONS) + ['--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)]
         G._push_guard(good)
         bad = [
-            ['push', '--force', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '-f', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--force-with-lease', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--mirror', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--all', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--tags', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--delete', '--', 'rem', 'refs/check-record/1/%s' % tree],
-            ['push', '--', 'rem', '+%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', '--', 'rem', ':refs/check-record/1/%s' % tree],
-            ['push', '--', 'rem', '%s:refs/check-record/1/%s' % ('0' * 40, tree)],
+            ['push', '--force', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '-f', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--force-with-lease', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--mirror', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--all', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--tags', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--delete', '--', 'rem', 'refs/check-record/2/%s' % tree],
+            ['push', '--', 'rem', '+%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', '--', 'rem', ':refs/check-record/2/%s' % tree],
+            ['push', '--', 'rem', '%s:refs/check-record/2/%s' % ('0' * 40, tree)],
             ['push', '--', 'rem', '%s:refs/heads/main' % oid],
             ['push', '--', 'rem', '%s:refs/tags/t0' % oid],
             ['push', '--', 'rem', '%s:refs/check-record/subject/%s' % (oid, tree)],
-            ['push', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree), '%s:refs/heads/main' % oid],
+            ['push', '--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
+            ['push', '--', 'rem', '%s:refs/check-record/2/%s' % (oid, tree), '%s:refs/heads/main' % oid],
             ['push', '--', 'rem'],
-            ['push', '--', '-oops', '%s:refs/check-record/1/%s' % (oid, tree)],
-            ['push', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)],
+            ['push', '--', '-oops', '%s:refs/check-record/2/%s' % (oid, tree)],
+            ['push', 'rem', '%s:refs/check-record/2/%s' % (oid, tree)],
         ]
         for argv in bad:
             with self.assertRaises((G.ForbiddenPush, C.UsageError), msg=argv):
@@ -337,7 +350,7 @@ class Fetch(unittest.TestCase):
         self.assertEqual(G.tree_prev(w.ledger[A], w.tree), a_recs[1][2], 'without the fetch only the local chain is known')
         self.assertIsNone(G.tree_prev(C.Ledger(os.path.join(w.tmp, 'empty')), w.tree))
         _, a2 = w.run(A, variant=3, started='2026-01-03T00:00:00Z', known=f.records)
-        self.assertEqual(C.strict_load(a2[0][1])['tree_prev'], b_recs[1][2])
+        self.assertEqual(pred(a2[0][1])['treePrev'], b_recs[1][2])
         self.assertFalse([r for r in w.refs(w.repo) if r.startswith('refs/check-record/fetch/')])
 
 
@@ -352,11 +365,10 @@ class Push(unittest.TestCase):
         tip = w.remote_tip()
         self.assertEqual(res.commit, tip)
         self.assertEqual(w.parents(tip), [])
-        self.assertEqual(git(w.rem, 'log', '-1', '--format=%B', tip), 'check-record/1 %s' % w.tree)
+        self.assertEqual(git(w.rem, 'log', '-1', '--format=%B', tip), 'check-record/2 %s' % w.tree)
         files = w.tree_files(tip)
         prefix = '%s/%s/none/%s/' % (w.b0, key.digest, A)
-        self.assertEqual(sorted(files), [prefix + n for n in ('0000.pending.json', '0000.pending.json.sig', '0001.pass.json',
-                                                              '0001.pass.json.sig')])
+        self.assertEqual(sorted(files), [prefix + n for n in ('0000.pending.json', '0001.pass.json')])
         self.assertEqual(files, w.ledger_files(A))
         self.assertEqual(files[prefix + '0001.pass.json'], recs[1][1])
         self.assertEqual(sorted(w.refs(w.rem)), sorted(rem_before + ['%s %s' % (w.ref, tip)]))
@@ -377,15 +389,15 @@ class Push(unittest.TestCase):
         self.assertEqual(w.parents(tip), [tip_b])
         files = w.tree_files(tip)
         self.assertEqual(files, dict(b_files, **w.ledger_files(A)))
-        self.assertEqual(len([p for p in files if '/%s/' % A in p]), 4)
-        self.assertEqual(len([p for p in files if '/%s/' % B in p]), 4)
+        self.assertEqual(len([p for p in files if '/%s/' % A in p]), 2)
+        self.assertEqual(len([p for p in files if '/%s/' % B in p]), 2)
 
     def test_later_records_and_up_to_date(self):
         w = World(self)
         w.run(A, final='pending')
         self.assertEqual(w.push()[0].status, 'pushed')
         first = w.remote_tip()
-        self.assertEqual(len(w.tree_files(first)), 2)
+        self.assertEqual(len(w.tree_files(first)), 1)
         w.run(A, variant=5)
         res, _ = w.push()
         self.assertEqual(res.status, 'pushed')
@@ -431,15 +443,15 @@ class Push(unittest.TestCase):
         res, msgs = w.push(judge=lambda *a: asked.append(a) or 'why')
         self.assertEqual((res.status, res.ok, res.detail, msgs), ('held', False, 'why', []))
         self.assertIsNone(w.remote_tip())
-        self.assertEqual((asked[0][0], asked[0][2]), (None, w.ledger_files(A)))
-        self.assertEqual(w.tree_files(asked[0][1], w.home[A]), w.ledger_files(A))
+        self.assertEqual(asked[0][:2] + asked[0][3:], (None, None, w.ledger_files(A)))
+        self.assertEqual(w.tree_files(asked[0][2], w.home[A]), w.ledger_files(A))
         self.assertEqual(w.push()[0].status, 'pushed')
         tip, before = w.remote_tip(), w.ledger_files(A)
         w.run(variant=1)
         res, _ = w.push(judge=lambda *a: asked.append(a))
         self.assertEqual(res.status, 'pushed')
         new = {p: d for p, d in w.ledger_files(A).items() if p not in before}
-        self.assertEqual(asked[1], (tip, w.remote_tip(), new))
+        self.assertEqual(asked[1], (tip, None, w.remote_tip(), new))
 
     def test_conflict_is_never_pushed(self):
         """Fixture O04."""
@@ -464,8 +476,8 @@ class Push(unittest.TestCase):
         planted = w.plant({w.b0: b'a file where the base directory goes\n'})
         res, msgs = w.push()
         self.assertEqual(res.status, 'conflict', res)
-        self.assertEqual(len(res.conflicts), 4)
-        self.assertEqual(len(msgs), 4)
+        self.assertEqual(len(res.conflicts), 2)
+        self.assertEqual(len(msgs), 2)
         self.assertEqual(w.remote_tip(), planted)
         self.assertEqual(w.pushes(), [])
 
@@ -549,14 +561,14 @@ class Race(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
         self.assertEqual([ln[2] for ln in w.hook_log()], [w.ref, w.ref])
 
-    def after_failed_fetch(self, w, act):
-        """Run ACT once, when A's first fetch has found no ref and before the module asks the remote whether it has one."""
+    def after(self, w, verb, act):
+        """Run ACT once, right after the first git VERB of the module in the repository of A."""
         real, done = G._git, []
 
         def git_then(repo, args, data=None, timeout=G.TIMEOUT):
             res = real(repo, args, data=data, timeout=timeout)
-            if args[0] == 'fetch' and repo == w.repo and res[0] != 0 and not done:
-                done.append(res[2])
+            if args[0] == verb and repo == w.repo and not done:
+                done.append(res[0])
                 act()
             return res
         patcher = mock.patch.object(G, '_git', side_effect=git_then)
@@ -564,25 +576,27 @@ class Race(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return done
 
-    def test_ref_made_after_the_fetch(self):
+    def test_ref_made_after_the_question(self):
         w = World(self)
         w.run(A, variant=1)
         w.run(B, variant=2)
         raced = []
-        done = self.after_failed_fetch(w, lambda: raced.append(w.push(B)[0]))
+        done = self.after(w, 'ls-remote', lambda: raced.append(w.push(B)[0]))
         res, msgs = w.push(A)
         self.assertEqual((len(done), raced[0].status), (1, 'pushed'))
-        self.assertEqual((res.status, res.attempts, msgs), ('pushed', 1, []), res)
+        self.assertEqual((res.status, res.attempts, msgs), ('pushed', 2, []), res)
         self.assertEqual(w.parents(res.commit), [raced[0].commit])
         self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
 
-    def test_ref_made_after_the_first_fetch_of_a_run(self):
+    def test_ref_gone_after_the_question(self):
         w = World(self)
-        _, recs = w.run(B)
-        done = self.after_failed_fetch(w, lambda: w.push(B))
+        w.run(B)
+        self.assertEqual(w.push(B)[0].status, 'pushed')
+        w.plant({'x': b'old\n'}, ref=w.old)
+        done = self.after(w, 'ls-remote', w.gone)
         f = G.fetch(w.repo, w.rem, w.tree)
-        self.assertEqual(len(done), 1)
-        self.assertEqual((f.tip, sorted(f.records)), (w.remote_tip(), sorted(r[1] for r in recs)))
+        self.assertEqual((len(done), f.tip, f.records), (1, None, []))
+        self.assertEqual(f.old_tip, git(w.rem, 'rev-parse', w.old))
 
     def test_ref_that_no_fetch_gets(self):
         for err, fetches in (("fatal: couldn't find remote ref X", 2), ('fatal: early EOF', 1)):
@@ -651,7 +665,7 @@ class Race(unittest.TestCase):
         self.assertEqual((res.status, res.attempts), ('failed', 5), res)
         self.assertEqual(state['n'], 5)
         a_pushes = [args for repo, args in w.calls if args[0] == 'push' and repo == w.repo]
-        a_fetches = [args for repo, args in w.calls if args[0] == 'fetch' and repo == w.repo]
+        a_fetches = [args for repo, args in w.calls if args[0] == 'ls-remote' and repo == w.repo]
         self.assertEqual((len(a_pushes), len(a_fetches)), (5, 5))
         self.assertEqual(len(msgs), 1)
         self.assertIn('5 times', msgs[0])
@@ -690,20 +704,81 @@ class Race(unittest.TestCase):
         self.assertLessEqual(landed, {ln[1] for ln in w.hook_log()}, 'every landed commit passed the hook')
 
 
+class OldRef(unittest.TestCase):
+    PRIVATE = 'refs/check-record/fetch/'
+
+    def test_both_refs_from_one_question(self):
+        w = World(self)
+        w.run(B)
+        w.push(B)
+        old = w.plant({'x': b'old\n'}, ref=w.old)
+        w.calls.clear()
+        f = G.fetch(w.repo, w.rem, w.tree)
+        self.assertEqual((f.tip, f.old_tip), (w.remote_tip(), old))
+        self.assertEqual([a[0] for _, a in w.calls if a[0] in ('ls-remote', 'fetch')], ['ls-remote', 'fetch'])
+        self.assertEqual(git(w.repo, 'cat-file', '-t', old), 'commit')
+        self.assertFalse([r for r in w.refs(w.repo) if r.startswith(self.PRIVATE) or r.startswith('refs/check-record/1/')])
+
+    def test_a_ref_that_only_ends_in_the_name(self):
+        """ls-remote also gives refs/heads/refs/check-record/1/<tree>."""
+        w = World(self)
+        for ref in (w.ref, w.old):
+            w.plant({'x': b'x\n'}, ref='refs/heads/' + ref)
+        f = G.fetch(w.repo, w.rem, w.tree)
+        self.assertEqual((f.tip, f.old_tip), (None, None))
+
+    def test_a_question_that_fails(self):
+        w = World(self)
+        w.run(A)
+        real = G._git
+
+        def no_answer(repo, args, data=None, timeout=G.TIMEOUT):
+            return (128, b'', 'fatal: no answer') if args[0] == 'ls-remote' else real(repo, args, data=data, timeout=timeout)
+        with mock.patch.object(G, '_git', side_effect=no_answer):
+            with self.assertRaisesRegex(G.RefError, 'no answer'):
+                G.fetch(w.repo, w.rem, w.tree)
+            self.assertEqual(w.push(A)[0].status, 'failed')
+        self.assertEqual(w.pushes(), [])
+
+    def test_judge_is_told_the_old_tip(self):
+        w = World(self)
+        w.run(A)
+        old, asked = w.plant({'x': b'old\n'}, ref=w.old), []
+        self.assertEqual(w.push(judge=lambda *a: asked.append(a) or 'why')[0].status, 'held')
+        self.assertEqual(asked[0][:2], (None, old))
+        self.assertIsNone(w.remote_tip())
+
+    def test_a_ref_where_the_directory_goes(self):
+        """A ref refs/check-record/2 on the server leaves no place for the refs below it."""
+        w = World(self)
+        w.run(A)
+        git(w.rem, 'update-ref', 'refs/check-record/2', w.b0)
+        res, msgs = w.push()
+        self.assertEqual((res.status, len(msgs)), ('failed', 1), res)
+        self.assertIsNone(w.remote_tip())
+
+    def test_push_leaves_the_old_ref(self):
+        w = World(self)
+        w.run(A)
+        old = w.plant({'x': b'old\n'}, ref=w.old)
+        self.assertEqual(w.push()[0].status, 'pushed')
+        self.assertEqual(git(w.rem, 'rev-parse', w.old), old)
+        self.assertEqual(w.tree_files(w.remote_tip()), w.ledger_files(A))
+
+
 class LedgerMirror(unittest.TestCase):
-    def test_only_records_and_their_signatures(self):
+    def test_only_records(self):
         w = World(self)
         key, _ = w.run()
         kd = w.ledger[A].keydir(key)
-        write(os.path.join(kd, '0002.pending.json.sig'), b'a lone signature\n')
+        write(os.path.join(kd, '0002.pending.json.sig'), b'a signature of version 1\n')
         write(os.path.join(kd, '.0002.pending.json.tmp'), b'temporary\n')
         write(os.path.join(kd, 'notes.txt'), b'not a record\n')
         write(os.path.join(w.ledger[A].base, w.tree, 'not-a-base', key.digest, 'none', '0000.pending.json'), b'{}')
         os.symlink(kd, os.path.join(os.path.dirname(kd), 'not an env'))
         files = G.ledger_mirror(w.ledger[A], w.tree)
         prefix = '%s/%s/none/%s/' % (w.b0, key.digest, A)
-        self.assertEqual(sorted(files), [prefix + n for n in ('0000.pending.json', '0000.pending.json.sig', '0001.pass.json',
-                                                              '0001.pass.json.sig')])
+        self.assertEqual(sorted(files), [prefix + n for n in ('0000.pending.json', '0001.pass.json')])
         self.assertEqual(G.ledger_mirror(w.ledger[A], 'e' * 40), {})
 
     def test_a_link_in_the_place_of_a_directory_is_not_left_out(self):
@@ -725,15 +800,30 @@ class LedgerMirror(unittest.TestCase):
                     self.assertIsNone(w.remote_tip())
         self.assertEqual(w.push()[0].status, 'pushed')
 
+    def test_a_record_that_is_gone_is_no_record_that_the_remote_has(self):
+        w = World(self)
+        key, out = w.run()
+        need = [rel for rel, _, _ in out]
+        for gone in (w.tree, need[-1]):
+            with self.subTest(gone=gone):
+                path = os.path.join(w.ledger[A].base, gone)
+                os.rename(path, w.tmp + '/away')
+                res, msgs = w.push(need=need)
+                os.rename(w.tmp + '/away', path)
+                self.assertEqual(res.status, 'failed')
+                self.assertIn('is not in the ledger any more', msgs[0])
+                self.assertIsNone(w.remote_tip())
+        self.assertEqual(w.push(need=need)[0].status, 'pushed')
+
     def test_unreadable_signer(self):
         w = World(self)
         key, _ = w.run()
-        write(os.path.join(w.ledger[A].keydir(key), '0002.pending.json'), b'{"runner":{"signer":"../x"}}')
+        write(os.path.join(w.ledger[A].keydir(key), '0002.pending.json'), b'{"runner":{"signer":"../x"}}')  # not a record of version 2
         with self.assertRaises(G.MirrorError):
             G.ledger_mirror(w.ledger[A], w.tree)
         res, msgs = w.push()
         self.assertEqual(res.status, 'failed')
-        self.assertIn('signer', msgs[0])
+        self.assertIn('0002.pending.json is not readable', msgs[0])
         self.assertIsNone(w.remote_tip())
 
 
@@ -780,15 +870,15 @@ class Environment(unittest.TestCase):
         w = World(self)
         key_a, a_recs = w.run(A, variant=1)
         self.assertEqual(w.push(A)[0].status, 'pushed')
-        res, tree, base = C.GitRepo(w.rem).ci(w.s1, key_a.digest, 'none', w.b0)
+        res, tree, base = C.GitRepo(w.rem).ci(w.s1, key_a.digest, 'none', w.b0, tip=w.remote_tip(), old_tip=None)
         self.assertTrue(res.accepted, res.reasons + res.notes)
         f = G.fetch(w.repo_b, w.rem, w.tree)
         key_b, b_recs = w.run(B, variant=2, started='2026-01-02T00:00:00Z', known=f.records)
-        self.assertEqual(C.strict_load(b_recs[0][1])['tree_prev'], a_recs[1][2])
+        self.assertEqual(pred(b_recs[0][1])['treePrev'], a_recs[1][2])
         self.assertEqual(w.push(B)[0].status, 'pushed')
-        res, _, _ = C.GitRepo(w.rem).ci(w.s1, key_b.digest, 'none', w.b0)
+        res, _, _ = C.GitRepo(w.rem).ci(w.s1, key_b.digest, 'none', w.b0, tip=w.remote_tip(), old_tip=None)
         self.assertTrue(res.accepted, res.reasons + res.notes)
-        res, _, _ = C.GitRepo(w.repo_b).ci(w.s1, key_b.digest, 'none', w.b0)
+        res, _, _ = C.GitRepo(w.repo_b).ci(w.s1, key_b.digest, 'none', w.b0, tip=w.remote_tip(w.repo_b), old_tip=None)
         self.assertTrue(res.accepted, 'the local record ref of B is the pushed commit: %s' % (res.reasons + res.notes))
 
 

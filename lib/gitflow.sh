@@ -1643,7 +1643,7 @@ push_scan_range() {
 # push_secret_scan VERB LEFT BRANCH TIP FALLBACK... -> refuses (push-secret-scan, exit 1) unless the secret scan of what a push of TIP to BRANCH on
 # origin sends passes (push_scan_range, secret_scan_check): every verb that pushes commits runs it right before its push, so no commit reaches
 # origin unscanned. The pushes that send no commit of the project are not scanned: the deletion of a branch on origin (feature finish, release
-# finish, branch prune), the records of the gate (refs/check-record/1/*, lib/gate_refs.py: commits of the gate's own records, never of the subject)
+# finish, branch prune), the records of the gate (refs/check-record/2/*, lib/gate_refs.py: commits of the gate's own records, never of the subject)
 # and of the shared marshal (refs/qargi/*, lib/marshal_refs.py: claims and finishes, not the project's code).
 push_secret_scan() {
   local verb=$1 left=$2 br=$3 tip=$4

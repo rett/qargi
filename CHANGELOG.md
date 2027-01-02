@@ -6,14 +6,28 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Action for everyone who uses `qargi gate`:** its test records have a new form, `check-record/2`, and this version does not read the old one (`docs/flow/gate.md`, Records of version 1). A trust set of version 1 makes the gate stop (exit 2). Change each branch that your CI guards in this order:
+  1. With the qargi you have now, gate and land the removal of `.check-record`.
+  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`, and takes only full object ids for `--target` and `--commit`. If these files are in the guarded branch, change them in the commit of step 1, because no commit between 1 and 3 is accepted.
+  3. Land a commit that adds `.check-record` again, with the line `qargi gate key` prints now. The owner signs that commit; it cannot be gated.
+- **Action for open branches, after that:** rebase those that began before step 3: `qargi gate run` stops on a commit whose parent has the old trust set or none.
+- **Action for content with an old `qargi gate` record:** such content, also a pass, is refused on the same base and env. Change the content or the base.
+- **Action for everyone who copies or moves the ledger of `qargi gate`:** keep `check-record-1` beside the new ledger wherever you copy or move it: it holds the old fails.
+- **Action for scripts that read the records of `qargi gate`:** they find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
+
 ### Changed
+- The records of `qargi gate` are in-toto statements in signed DSSE envelopes, so other tools can read them and check the signature. The gate also writes nothing while its ledger holds a record it cannot read, and its message names the file. `qargi try --verify-lines` prints five commands for the new form.
+- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 - With thousands of runs in the registry, `qargi feature verify`, `qargi feature merge`, `qargi local list` and `qargi local clean --orphans` need a few seconds of their own instead of up to a minute. Taking in a run or a review, closing a run and the start hook are faster too.
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
 
 ### Fixed
-- `qargi lead state export` stops when the ledger of `qargi gate` is a link to nothing, such as a disk that is not mounted, or when a directory of records in it cannot be listed or is a link. It made a bundle without those records and did not say so. `qargi lead move-check` names the place too.
-- `qargi gate run --remote` stops when a link stands in the place of a base, checks or env directory of the tree in the ledger. It pushed the other records without those behind the link, so a fail could be missing on the remote.
+- `qargi lead state export` stops when the ledger of `qargi gate` is a link to nothing, such as a disk that is not mounted, or is not a directory, and when it holds records but no `HEAD`. It also stops at a link, a directory that cannot be listed or a record that cannot be read inside it. It made a bundle without those records, and a fail could stay behind without a word. `qargi lead move-check` names the place too. Records under an `--env` whose name starts with a dot now go along.
+- `qargi gate run` stops before it writes a record when a link stands in the place of a tree, base, checks or env directory of the ledger for the same content. With `--remote` it pushed the other records without those behind the link, so a fail could be missing on the remote. Without `--remote` the new record could not name the hidden ones.
+- `qargi gate run --remote` pushes a fail that did not reach the remote when it is called again for it. It also says so when its records are gone from the ledger at the push, and it warns of a record ref that CI refuses for an unusual file mode.
 - `qargi gate merge` no longer lands a commit when it cannot look into the directory of another checks file for the same merge: a fail there was passed over without a word. It now ends with `error` or `refused` and names the directory.
+- `qargi gate check` ends with a status line (`error`) when the directory of the records cannot be listed, and `qargi gate run` names the failed step also when its record cannot be written.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it. `qargi lead state export` names the texts it leaves behind.
 - An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes, except that of a module which changes or goes before the next install has ended.
 - The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and the wrapped text of its explanation of that sandbox fits 80 columns.
