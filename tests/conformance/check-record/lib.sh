@@ -520,7 +520,7 @@ fx_hooks() {
 
 # VERSION TREE: what the server answers for that record ref
 cr_ref_id() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/$1/$2" 2>/dev/null || echo none; }
-# CI-REPO COMMIT OPTION...: an option given here comes last and wins
+# CI-REPO COMMIT OPTION...: not one that is given below, since the verifier refuses an option given twice
 cr_ci() {
   local ci=$1 c=$2 t; shift 2
   t=$(cr_git --no-replace-objects -C "$ci" rev-parse "$c^{tree}") || fail "$c is not in the CI repository"
