@@ -23,15 +23,15 @@ several, without all of its fields, and long values are cut short with `...`.
 
 ```json
 {"_type":"https://in-toto.io/Statement/v1",
- "subject":[{"digest":{"gitCommit":"@GOOD8@..."}}],
+ "subject":[{"digest":{"gitCommit":"9d0f2693..."}}],
  "predicateType":"https://qargi.rettware.com/check-record/v2",
  "predicate":{"result":"pass",
-  "key":{"tree":"@TREE8@...","base":"@MAIN8@...","checksDigest":"@DIG8@...","env":"none"},
-  "parents":["@MAIN8@..."],
+  "key":{"tree":"498f305b...","base":"6a8b21ce...","checksDigest":"c6fcd957...","env":"none"},
+  "parents":["6a8b21ce..."],
   "checks":{"fileSha256":"2d97d606...","ignoredPaths":[],"pins":[]},
   "steps":[{"name":"test","command":"python3 -B test_calc.py","exit":0,"result":"pass","seconds":0}],
-  "runner":{"signer":"example-signer","sandbox":{"id":"default","sha256":"aa0e0418..."},"tool":"@TOOL@"},
-  "seq":1,"prev":"@PREV8@...","ledgerSeq":3,"ledgerPrev":"@PREV8@...","treePrev":"@PREV8@..."}}
+  "runner":{"signer":"example-signer","sandbox":{"id":"default","sha256":"aa0e0418..."},"tool":"qargi-gate/0.3.25"},
+  "seq":1,"prev":"807ab4a5...","ledgerSeq":3,"ledgerPrev":"807ab4a5...","treePrev":"807ab4a5..."}}
 ```
 
 The record claims this: the steps of this checks file ran on this tree, made on top of this base, in this sandbox, and all
@@ -86,9 +86,9 @@ sh make-repo.sh "$repo"
 ```
 
 ```text
-broken fba67353e5c838939ba2fcc7d321a6080102fd1a
-good bdebbec5f65870b480d6cb5a468148db8052fd5d
-main fb29a38dfa81bdf5ffdf839cc51803dfcec3c6fa
+broken 33659c98d50b567937c310238cd2c35b2762af52
+good 9d0f2693761438b67cd41d1d94d2463fc284ea3b
+main 6a8b21ce5bfb7fca7154569c6dbf08d9098e3bbc
 ```
 
 **2. Check the signature of the passing record.** The record's path holds long ids, so let the shell find it. The signature
@@ -112,7 +112,7 @@ ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/2 -s "
 ```
 
 ```text
-Good "check-record/2" signature for example-signer with ED25519 key SHA256:@FP8@...
+Good "check-record/2" signature for example-signer with ED25519 key SHA256:f7pVrFn+...
 ```
 
 The last value, the fingerprint of the key, is cut short here; yours is longer. To read the statement, print `pae`:
