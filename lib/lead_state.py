@@ -738,13 +738,20 @@ def ledger_hidden(state):
             continue
         if d == dirs[0]:
             dirs += [os.path.join(d, n) for n in names if n.startswith("check-record-")]
-    errors = []
-    for _ in os.walk(os.path.join(dirs[0], "check-record-1"), onerror=errors.append):
-        if errors:
-            break
-    errors = [e for e in errors if not isinstance(e, (FileNotFoundError, NotADirectoryError))]
-    if errors:
-        return "state/" + clean(os.path.relpath(errors[0].filename, state)), "cannot be listed (%s)" % (errors[0].strerror or errors[0])
+
+    def stop(e):
+        if not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+            raise e
+    top = os.path.join(dirs[0], "check-record-1")
+    try:
+        for d, sub, names in os.walk(top, onerror=stop):
+            sub[:] = sorted(n for n in sub if not n.startswith("."))
+            if os.path.relpath(d, top).count(os.sep) < 3:       # TREE, BASE, DIGEST and ENV: a bundle copies nothing behind a link
+                for p in (os.path.join(d, n) for n in sub + sorted(names) if not n.startswith(".")):
+                    if os.path.islink(p):
+                        return "state/" + clean(os.path.relpath(p, state)), "cannot be listed (a link%s)" % ("" if os.path.exists(p) else " to nothing")
+    except OSError as e:
+        return "state/" + clean(os.path.relpath(e.filename, state)), "cannot be listed (%s)" % (e.strerror or e)
     return None
 
 

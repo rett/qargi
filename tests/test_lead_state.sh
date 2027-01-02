@@ -546,10 +546,9 @@ ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger d
     && ok "move-check names it too: the ledger at $2 is $1" || no "move-check of a ledger at $2 that is $1: rc=$rc $(cat "$T/o" "$T/e")"
   rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
 }
-for d in check-records "${LDIR%/*/*/*/*}"; do
-  ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
-done
+ledger_gone 'a link to a directory' "${LDIR%/*/*/*}" 'a link' ln -s "$T/gone.d"
 for d in check-records "${LDIR%/*/*/*/*}" "${LDIR%/*/*/*}" "$LDIR"; do
+  ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
   [ "$(id -u)" = 0 ] || ledger_gone 'not listable' "$d" 'Permission denied' mkdir -m 000
 done
 stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
