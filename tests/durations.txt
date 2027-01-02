@@ -233,7 +233,6 @@
 56 bash tests/test_gate.sh
 1 bash tests/test_golden_statement.sh
 5 bash tests/test_example_record.sh
-1 bash tests/test_golden_statement.sh
 2 python3 tests/test_start_pages.py
 18 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G
