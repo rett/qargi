@@ -33,23 +33,23 @@
 # TMPDIR unset that place is /tmp, shared with every other process on the host).
 # The python3 of the tests reads the compiled form of lib/ from a cache the run makes for itself, outside the checkout (tests/bytecode.py): read-only, checked by
 # hash against the source at every import, and a step during which it changed fails.
-# The phases: the selected steps run in three phases, one after the other. Phase 1 is the parallel steps budgeted at 30 s or less; phase 2 the
+# The phases: the selected steps start in three phases, in order. Phase 1 is the parallel steps budgeted at 30 s or less; phase 2 the
 # other parallel steps that cover the change: a `covers` glob of the step matches a changed file, or its command names one. The changed files are
 # those of --changed-from or --changed-files when one is given, else the files of the tested tree that differ from its merge base with develop
 # (refs/heads/develop, else refs/remotes/origin/develop; `git diff --name-only BASE` and the files git does not track nor ignore). With
 # neither ref (or no git repository) phase 2 is empty, as it is when nothing changed, and its steps run in phase 3. Phase 3 is the rest, the
-# serial steps last. The phases only order the steps: which steps a run selects is the same with them. A phase that has a failed step still
-# runs every one of its steps, and the run stops at the end of that phase: the later phases are not started. It exits 1 and names those phases
-# and their steps. A failed inventory counts as a failure of the first phase that has steps (phase 2 when phase 1 is empty), and the stop line
-# says so. --keep-going runs on.
+# serial steps last. The phases only order the steps: which steps a run selects is the same with them. A phase starts once every step
+# of the one before has started and a slot is free. After a failed step the rest of its phase still runs and no step of a later phase starts. The
+# run exits 1 and says how many steps of which phases did not run. A failed inventory counts as a failure of the first phase that has
+# steps. --keep-going runs on.
 # Output: one block per step, printed when it ends (so in completion order, never interleaved), then a summary. The log of a
 # failed step is kept in a directory the block names. `FAILED: <command>` marks a failed step and the last line is
 # `total: Ns (passed|FAILED)`; the exit status is 1 on any failure, and on a selection of no step (`no step selected`: an --only that
 # matches nothing, a shard that holds no step; --plan only prints and is exempt), and 2 on a usage error or a failed `git diff` of --changed-from.
 # The skip report: with SUITE_SKIPS naming a file (`qargi` gives each suite command an empty one), the run appends one line per case that did not run,
 # `STEP COMMAND<TAB>TEXT`, and a last line `end` after the last step. TEXT is `TEST ID<TAB>REASON` for a skip of unittest (tests/hermetic.py) and, for every
-# line of the step's log that holds the word skip (any case), that line, but not the name of a passing case. A step of a phase the run
-# did not start is one line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
+# line of the step's log that holds the word skip (any case), that line, but not the name of a passing case. A step the run
+# did not start is one line (one per step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, or `phase P was stopped before it`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
 # never changes the result, and no step sees the file: each has one of its own.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests
@@ -453,6 +453,7 @@ report() {
     [ -n "$KEEP" ] || KEEP=$(mktemp -d "${TMPDIR:-/tmp}/qargi-suite-logs.XXXXXX")
     text+=$'\n'"log: $(keep_log "$k")"
     text+=$'\n'"FAILED: ${s_cmd[i]}"; rc=1; failed+=("${s_cmd[i]}")
+    [ "$keep_going" = 1 ] || { [ "$stopped" != 0 ] && [ "$stopped" -le "${s_phase[i]}" ]; } || stopped=${s_phase[i]}
   fi
   text+=$'\n'"   (${sec}s)"
   if [ "$over" = 1 ]; then
@@ -489,30 +490,41 @@ reap() {
   running=("${running[@]+"${running[@]}"}")
 }
 [ ${#sel[@]} -eq 0 ] || echo "phases: 1 $(phase_text 1); 2 $(phase_text 2); 3 $(phase_text 3)"
-stopped=0; notrun=(); first=0   # first: the first phase that has steps, which a failed inventory counts in
+# the items start in the order of the work list: next is the first one that has not started
+stopped=0; next=0; notrun=(); first=0   # first: the first phase that has steps, which a failed inventory counts in
+drain() { while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done; wait; }
+may_start() {   # PHASE -> 0 when no step of an earlier phase has failed
+  [ "$rc" != 0 ] && [ "$keep_going" = 0 ] && [ "$stopped" = 0 ] && stopped=$first
+  [ "$stopped" = 0 ] || [ "$1" -le "$stopped" ]
+}
 for p in 1 2 3; do
   [ "${ph_from[p]}" -lt "${ph_to[p]}" ] || continue
   [ "$first" != 0 ] || first=$p
-  if [ "$stopped" != 0 ]; then notrun+=("phase $p ($(nsteps "${ph_steps[p]}"))"); continue; fi
-  echo "-- phase $p of 3: $(phase_text "$p")"
-  for ((k = ph_from[p]; k < ph_ser[p]; k++)); do
-    while [ ${#running[@]} -ge "$jobs" ]; do wait -n 2>/dev/null; reap; done
-    run_one "$k" & running+=("$k")
+  said=0
+  for ((k = ph_from[p]; k < ph_to[p]; k++)); do
+    if [ "$k" -ge "${ph_ser[p]}" ]; then drain; else while [ ${#running[@]} -ge "$jobs" ]; do wait -n 2>/dev/null; reap; done; reap; fi
+    may_start "$p" || break 2
+    [ "$said" = 1 ] || { echo "-- phase $p of 3: $(phase_text "$p")"; said=1; }
+    next=$((k + 1))
+    # a serial step runs alone (the linter uses every CPU itself)
+    if [ "$k" -ge "${ph_ser[p]}" ]; then run_one "$k"; report "$k"; else run_one "$k" & running+=("$k"); fi
   done
-  while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done
-  wait
-  # the steps that run alone (the linter uses every CPU itself)
-  for ((k = ph_ser[p]; k < ph_to[p]; k++)); do run_one "$k"; report "$k"; done
-  [ "$rc" = 0 ] || [ "$keep_going" = 1 ] || stopped=$p
+done
+drain
+for p in 1 2 3; do
+  [ "$next" -lt "${ph_to[p]}" ] && [ "${ph_from[p]}" -lt "${ph_to[p]}" ] || continue
+  if [ "$next" -le "${ph_from[p]}" ]; then notrun+=("phase $p ($(nsteps "${ph_steps[p]}"))")
+  else notrun+=("phase $p ($((ph_to[p] - next)) of $((ph_to[p] - ph_from[p])) $([ "$repeat" = 1 ] && echo steps || echo runs))"); fi
 done
 if [ ${#notrun[@]} -gt 0 ]; then
   why=; [ "$inv_failed" = 0 ] || [ "$stopped" != "$first" ] || why=" (the failed inventory counts in it, the first phase that has steps)"
   echo "-- phase $stopped failed$why, so the run stops: not run $(printf '%s, ' "${notrun[@]}" | sed 's/, $//'); --keep-going runs every phase"
   if [ -n "$SKIPS" ]; then
-    for ((k = ph_to[stopped]; k < ${#it_step[@]}; k++)); do
+    for ((k = next; k < ${#it_step[@]}; k++)); do
       [ "${it_rep[k]}" = 1 ] || continue   # one line for each step: with --repeat N a step has N items
       for p in 1 2 3; do [ "$k" -ge "${ph_from[p]}" ] && [ "$k" -lt "${ph_to[p]}" ] && break; done
-      printf '%s\tnot run: phase %s was not started (phase %s failed)\n' "${s_cmd[${it_step[k]}]}" "$p" "$stopped"
+      how="was not started"; [ "$next" -le "${ph_from[p]}" ] || how="was stopped before it"
+      printf '%s\tnot run: phase %s %s (phase %s failed)\n' "${s_cmd[${it_step[k]}]}" "$p" "$how" "$stopped"
     done >> "$SKIPS" || skips_cut=1
   fi
 fi
