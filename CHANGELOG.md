@@ -17,7 +17,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Action for scripts that read the records of `qargi gate`:** they find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
 
 ### Changed
-- The records of `qargi gate` are in-toto statements in signed DSSE envelopes, so other tools can read them and check the signature. The gate also writes nothing while its ledger holds a record it cannot read, and its message names the file. `qargi try --verify-lines` prints five commands for the new form.
+- The records of `qargi gate` are in-toto statements in signed DSSE envelopes, so common in-toto and DSSE libraries can read them. The signature is an SSH signature, which `ssh-keygen` checks. The specification is in `docs/reference/check-record/`. The gate also writes nothing while its ledger holds a record it cannot read; its message names the file and the way out. `qargi try --verify-lines` prints five commands for the new form.
 - Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 - With thousands of runs in the registry, `qargi feature verify`, `qargi feature merge`, `qargi local list` and `qargi local clean --orphans` need a few seconds of their own instead of up to a minute. Taking in a run or a review, closing a run and the start hook are faster too.
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
