@@ -342,6 +342,8 @@ done
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
 [ "$(grep -c '^test_skip.sh:' <<<"$lint")" = 2 ] && ok "lint: a case left out that is not in parentheses is found, and neither one that is nor the name of a passing case" || no "lint: skip lines found: $lint"
+[ "$(grep '^test_skip_forms.sh:' <<<"$lint" | cut -d: -f2 | tr '\n' ' ')" = "$(grep -n '# LEFT$' tests/fixtures/hermetic-lint/test_skip_forms.sh | cut -d: -f1 | tr '\n' ' ')" ] \
+  && ok "lint: a case left out is found behind && and ||, in single quotes and in an echo or printf of a line that begins with ok, and no passing assertion with the word in its name is" || no "lint: skip forms found: $lint"
 # SLEEP stands for the word, so this file holds no wait of its own for the lint to read
 mkdir -p "$T/lintsleep"
 sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'

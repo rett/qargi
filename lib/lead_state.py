@@ -948,7 +948,7 @@ class Export:
             if n.startswith(P + "-") and n.endswith(".json"):
                 self.left_out("state/history/signoff/" + n, signoff.not_carried(os.path.join(kept, n)))
             elif n.startswith(P + "-") and n.endswith(".report.md"):
-                self.left_out("state/history/signoff/" + n, "the text of a review stays on this seat: in qargi's own repository a finish that needs it asks the owner on the other seat")
+                self.left_out("state/history/signoff/" + n, "the text of a review stays on this seat: read it here before the move")
         ledger = os.environ.get("GATE_LEDGER")
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")

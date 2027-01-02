@@ -232,7 +232,7 @@ full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_l
 full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py lib/attach.py tests/prepared_run.py
 full | par | 1250 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py tests/prepared_run.py
 full | par | 550 | 24 | bash tests/test_local_concurrency.sh | lib/local.sh lib/lib.sh
-# The processes of verify, clean and list with 3000 rows in the registry, counted, not timed. Measured 63 s beside other work (load 6), not on the reference machine.
+# The processes of verify, clean, list, feature verify and feature merge with 1000 rows in the registry, counted, not timed. Measured 78 s, not on the reference machine.
 full | par | 600 | 70 | bash tests/test_run_cost.sh | lib/local.sh lib/lib.sh lib/attempts.py lib/feature.sh lib/gitflow.sh lib/orphans.sh
 # journal_steps (lib/local.sh) against the function it replaced, over 801 changes of generated journals. Measured 25s beside other work (load 9), not on the reference machine; budget ceil(25 * 1.1).
 full | par | 300 | 28 | bash tests/test_journal_steps.sh | lib/local.sh lib/lib.sh

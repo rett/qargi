@@ -415,8 +415,34 @@ def tmp_hit(line):
     return False
 
 
-# a passing case is `&& ok` or `|| ok`; an ok that starts a command stands for a case left out
-LEFT_OUT = re.compile(r'(?:^|[;{]|\b(?:else|then|do))\s*ok "(?!\()[^"]*skip', re.I)
+# An `ok` that starts a command, or one behind && or || in a statement with no `no` call and no || after it, or an echo or printf of a line that
+# begins with ok, stands for a case left out. A name in a variable or in a printf argument is not seen.
+LEFT_OUT = re.compile(r"""(?:^|[;{(]|\b(?:else|then|do))\s*ok\s+(["'])(?!\()(?:(?!\1).)*skip""", re.I)
+AFTER_AND_OR = re.compile(r"""(?:&&|\|\|)\s*ok\s+(["'])(?!\()(?:(?!\1).)*skip""", re.I)
+PRINTED = re.compile(r"""\b(?:echo|printf)\b[^|;&]*?(["'])ok(?:\s+|\s*-\s+)(?![\s(\[])(?:(?!\1).)*skip""", re.I)
+KEPT = re.compile(r"#\s*skip|\(skip[a-z]*:", re.I)   # the forms the skip report keeps whatever the name
+FAIL_CALL = re.compile(r"""(?:^|[\s;&|{(])no\s+["'$]""")
+
+
+def statement(lines, i):
+    j, k = i, i
+    while j > 0 and lines[j - 1].rstrip().endswith("\\"):
+        j -= 1
+    while lines[k].rstrip().endswith("\\") and k + 1 < len(lines):
+        k += 1
+    return " ".join(lines[j:k + 1])
+
+
+def left_out(lines, i):
+    line = lines[i]
+    if LEFT_OUT.search(line):
+        return True
+    m = AFTER_AND_OR.search(line)
+    if m:
+        whole = statement(lines, i)
+        return not FAIL_CALL.search(whole) and "||" not in whole[whole.find(line) + m.end():]
+    m = PRINTED.search(line)
+    return bool(m) and not KEPT.search(line[m.start():])
 # every rule of lint but absent and skip needs one of these in the line
 HINT = re.compile(r"/tmp|/var/lock|/dev/shm|/run|port|127\.|localhost|0\.0\.0\.0|::1|bind|XDG_RUNTIME_DIR|flock|SECONDS|date|time\.|assert(?:Less|Greater)|pkill|pgrep|killall|rm|sleep")
 
@@ -452,7 +478,7 @@ def lint(path):
     if not has and "source" not in file_allow:
         out.append("%s:1: source: does not %s" % (name, "import hermetic" if py else "source tests/hermetic.sh"))
     for i, line in enumerate(lines):
-        if not py and LEFT_OUT.search(line) and not comment(line):
+        if not py and not comment(line) and left_out(lines, i):
             add(i, "skip", "a case left out is said as `ok \"(reason: the case is skipped)\"`, or the skip report takes it for the name of a passing one: " + line.strip()[:100])
         if not HINT.search(line) and "grep" not in line or comment(line):
             continue

@@ -163,7 +163,7 @@ lo '^config/packs/media/m1$' && lo 'state/ref-journal\.jsonl' && lo 'state/marsh
   && ok "export: a medium, the ref journal, the fetch stamp and a memory dot file left out and named" || no "left_out state: $(jq -c .left_out "$M")"
 jq -e '.left_out | map(select(.what == "state/history/signoff/app-f1.qargi.kkkkkk.kept.json" and (.why | test("verdict revise")))) | length == 1' "$M" >/dev/null \
   && ok "export: a review kept beside the history is left out and named, with its verdict" || no "left_out kept review: $(jq -c .left_out "$M")"
-lo '^state/history/signoff/app-f1\.qargi\.llllll\.report\.md$' && ok "export: the kept text of a review is left out and named" || no "left_out review text: $(jq -c .left_out "$M")"
+jq -e '.left_out | map(select(.what == "state/history/signoff/app-f1.qargi.llllll.report.md" and .why == "the text of a review stays on this seat: read it here before the move")) | length == 1' "$M" >/dev/null && ok "export: the kept text of a review is left out and named, and the reason says to read it here" || no "left_out review text: $(jq -c .left_out "$M")"
 lo 'paths, host and user names in the records' && ok "export: says the records may name paths, the host and the user (they are copied as facts)" || no "no records disclosure: $(jq -c .left_out "$M")"
 [ "$(jq -r '.audit | "\(.sha256) \(.bytes)"' "$M")" = "$(sha256sum < "$A/s/audit.log" | cut -d' ' -f1) $(wc -c < "$A/s/audit.log")" ] && ok "export: the audit log as its sha256 and length only" || no "audit: $(jq -c .audit "$M")"
 BA=$X/b1/config/projects/app.json
