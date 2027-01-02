@@ -1440,10 +1440,11 @@ def _place_new(tmp, path):
     os.unlink(tmp)
 
 
-def _record_files(base, depth=4):
-    """depth: 4 below a ledger's check-record-2/, 3 below the directory of one tree."""
+def _record_files(base, depth=4, onerror=None):
+    """depth: 4 below a ledger's check-record-2/, 3 below the directory of one tree. onerror: as os.walk takes it, which else passes over a directory
+    that cannot be listed."""
     out = []
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
         rel = os.path.relpath(dirpath, base)
         level = 0 if rel == '.' else rel.count(os.sep) + 1
         dirnames.sort()
@@ -1454,6 +1455,10 @@ def _record_files(base, depth=4):
             if REC_NAME_RE.fullmatch(name):
                 out.append((os.path.join(rel, name), os.path.join(dirpath, name)))
     return out
+
+
+def _raise(e):
+    raise e
 
 
 def _read_record_file(path):
@@ -1545,14 +1550,15 @@ class Ledger:
 
     def _chain_head(self):
         """-> (ledger_seq, sha256), or (None, None) for an empty ledger; under the append lock. The one repair: a record written after HEAD's, from a
-        write that was interrupted before HEAD moved, becomes HEAD. Anything else that does not fit is a LedgerError."""
+        write that was interrupted before HEAD moved, becomes HEAD. Anything else that does not fit is a LedgerError, a record that cannot be read
+        included: where it stands in the chain, and whether it is a fail, is not known. OSError for a directory that cannot be listed."""
         recs = []
-        for rel, path in _record_files(self.base):
+        for rel, path in _record_files(self.base, onerror=_raise):
             try:
                 rec = read_record(_read_record_file(path))
-            except (OSError, ValueError):
-                recs.append((rel, None, None, None))
-                continue
+            except (OSError, ValueError) as e:
+                raise LedgerError('the record %s cannot be read (%s): a person has to look at the file, and nothing is written while it is there'
+                                  % (ascii(path)[1:-1], ascii(str(e))[1:-1]))
             recs.append((rel, rec.obj['ledger_seq'], rec.obj['ledger_prev'], rec.sha))
         head = self.head()
         if head is None:
@@ -1566,7 +1572,7 @@ class Ledger:
         if len(nxt) == 1:
             hseq, hsha, hrel = nxt[0][1], nxt[0][3], nxt[0][0]
             self._write_head(hseq, hsha, hrel)
-        if any(r[1] is not None and r[1] > hseq for r in recs):
+        if any(r[1] > hseq for r in recs):
             raise LedgerError('the ledger holds a record above HEAD (ledgerSeq %d) that the one repair does not cover' % hseq)
         return hseq, hsha
 

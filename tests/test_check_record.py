@@ -1196,6 +1196,32 @@ class LedgerChain(unittest.TestCase):
         with self.assertRaises(C.LedgerError):  # two records above HEAD: not the one repair
             self.w.run('pending', private=self.w.checks(b'b true\n'))
 
+    def test_nothing_is_appended_beside_a_record_that_cannot_be_read(self):
+        """Under whatever key it lies: where such a file stands in the chain, and whether it is a fail, is not known."""
+        key, out = self.w.run('pass')
+        good, other = out[1][1], self.w.checks(b'b true\n')
+        before, elsewhere = self.head(), os.path.join(self.L.base, 'c' * 40, 'root', 'd' * 64, 'none')
+        for name, place in (('the same key', self.L.keydir(key)), ('another tree', elsewhere)):
+            for what, data in (('cut', good[:-1]), ('empty', b''), ('no envelope', payload(good)), ('another armor', good + b'\n')):
+                with self.subTest(name, what=what):
+                    path = write(os.path.join(place, '0005.fail.json'), data)
+                    with self.assertRaisesRegex(C.LedgerError, '0005.fail.json cannot be read'):
+                        self.w.run('pending', private=other)
+                    self.assertEqual((self.head(), C.lock_held(self.L.base)), (before, False))
+                    os.unlink(path)
+        os.mkfifo(os.path.join(elsewhere, '0005.fail.json'))
+        with self.assertRaises(C.LedgerError):
+            self.w.run('pending', private=other)
+        os.unlink(os.path.join(elsewhere, '0005.fail.json'))
+        if os.geteuid() != 0:
+            os.chmod(elsewhere, 0)
+            with self.assertRaises(PermissionError):
+                self.w.run('pending', private=other)
+            os.chmod(elsewhere, 0o700)
+        self.assertFalse(os.path.exists(os.path.join(self.L.keydir(self.w.key(private=other)), '0000.pending.json')))
+        _, out2 = self.w.run('pass', private=other)
+        self.assertEqual(flat(out2[0][1])['ledger_seq'], 2)
+
     def test_a_lock_unlinked_before_its_flock_is_taken_again(self):
         """Lead state import may unlink a ledger directory's locks: a taker that opened the lock before the unlink holds a file no path names."""
         real = C.fcntl.flock
@@ -2130,6 +2156,19 @@ class OldRecords(unittest.TestCase):
         self.assertTrue(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=None)[0].accepted)
         self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=old)[0].accepted)
         self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=None, old_tip=None)[0].accepted)
+
+    def test_a_target_with_a_trust_set_of_version_1(self):
+        """M7: nothing is accepted on it, with a pass that the set of version 2 would take included."""
+        w = self.w
+        old = dict(w.b0_files, **{'.check-record/allowed_signers': w.trust_files['allowed_signers'].replace(b'check-record/2', b'check-record/1')})
+        b = w.commit(old, [w.r0], 'a set of version 1')
+        with self.assertRaisesRegex(C.TrustError, 'allowed_signers'):
+            w.git.trust(b)
+        s = w.commit(dict(old, **{'.check-record/allowed_signers': w.trust_files['allowed_signers'], 'a.txt': b'a\n'}), [b], 'on it')
+        key, _ = w.run('pass', commit=s)
+        w.push(key.tree, w.mirror_files(A, key))
+        res = w.ci_both(s, key.digest, accepted=False, says=['item 1'])
+        self.assertEqual(res.verdict, 'none')
 
     def test_the_ledger(self):
         root = self.w.ledger[A].root
