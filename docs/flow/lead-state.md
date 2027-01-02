@@ -189,14 +189,14 @@ Before anything is written, the plan checks:
   and named. A record whose lead is this seat's lead (the lead id, `QARGI_LEAD` or the instance id, or the instance id) comes in without its
   lead and lease (`lead` null, no `renewed_at`): an import never makes this seat the lead of a feature;
 - the ledger of `qargi gate` comes in whole or not at all, since it is one chain under its `HEAD` and a part of it stops the gate: its
-  records, their `.sig`, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
-  result) only when this seat holds no ledger (no `STATE/check-records/check-record-1`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
+  records, the logs and `HEAD` are written as one directory (staged beside it and renamed into place, so no partial ledger can
+  result) only when this seat holds no ledger (no `STATE/check-records/check-record-2`, or one that holds no file but locks (`lock`, `append.lock`), which the import takes, each with an exclusive
   flock that does not wait, and removes before it renames the ledger into place: a lock that another process holds, a gate run say, is a
   conflict (`lead-state-conflict`) and nothing is removed; only a lock whose descriptor the import holds, still the file it holds (its
   device and inode), is unlinked, and a lock, file or directory that appears or is replaced after the locks were taken is a conflict too,
   left as it is; a gate run that opened a lock before the import unlinked it sees after its flock that the path no longer names its file,
   and opens it again; and no `GATE_LEDGER` elsewhere) and the
-  whole ledger verifies: every key directory holds only records, signatures and logs, and every record verifies as the gate verifies a key
+  whole ledger verifies: every key directory holds only records and logs, and every record verifies as the gate verifies a key
   directory (`lib/check_record.py` `verify_keydir`: its form, its chain, the profile and env it names and its signature) against
   `CHECK_RECORD_TRUST`, else the `.check-record/` of the record key's base commit, which counts only when this repository held it before the
   bundle was fetched: a ref the bundle does not name reaches it (a commit the bundle brought is never trusted, even once the bundle's ref is
@@ -210,6 +210,10 @@ Before anything is written, the plan checks:
   `CHECK_RECORD_TRUST` and the ledger is verified against it, whatever the base commit, or fetch the base commit from the remote first, so
   this repository holds it before the bundle is fetched, and plan again. A file outside the layout of the ledger, and the lock of a key
   directory, are left out and named on their own;
+- the files of version 1 beside the ledger (`check-records/check-record-1`, see [Records of version 1](gate.md#records-of-version-1)) come in one
+  by one, whether the ledger comes in or not. Nothing here can verify them, and the plan says so with their number. They can only refuse a key,
+  since the gate goes by their names, so leaving one out could hide a fail. A file this seat has under the same name stays as it is. Where
+  `GATE_LEDGER` names a ledger elsewhere, the plan says that you have to copy `check-record-1` there before the next gate run;
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in
   without the mark and is named too: a sign-off counts on the seat that made it, unless this seat holds the very line already;

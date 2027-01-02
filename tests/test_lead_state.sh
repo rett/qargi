@@ -589,6 +589,16 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$X/old" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$S_/s/$OLD/0001.fail.json")" = mine ] && [ -f "$S_/s/$OLD/0001.fail.json.sig" ] && ok "import: a file of version 1 that this seat has stays as it is, and the others come in beside it" \
   || no "import beside version 1: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 
+fresh_seat oldelse; mkdir -p "$T/elsewhere"
+GATE_LEDGER=$T/elsewhere imp SX "$X/old" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$OLD/0001.fail.json" ] && grep -qF "GATE_LEDGER names ($T/elsewhere): copy check-record-1 there before the next gate run" "$T/plan" && ! grep -qF 'refuses the keys they stand under' "$T/plan" \
+  && ok "import with a GATE_LEDGER elsewhere: the plan says where version 1 has to be copied" || no "version 1 and GATE_LEDGER: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+OLDX=$(dirname "$(dirname "$OLD")")/another-digest/$(basename "$OLD")
+stray_seat "$T/s-oldx"; mkdir -p "$T/s-oldx/$OLDX"; echo 'a fail of version 1' > "$T/s-oldx/$OLDX/0001.fail.json"
+run SA env QARGI_STATE="$T/s-oldx" "$DA" lead state export --out "$X/oldx" --project app
+fresh_seat oldx; CHECK_RECORD_TRUST=$T/trust imp SX "$X/oldx" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$OLDX/0001.fail.json" ] && ok "import: a file of version 1 under any name of a digest comes in, as the gate counts it" || no "version 1, another digest: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+
 mkdir -p "$T/audit"
 l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
 import os, sys, tempfile

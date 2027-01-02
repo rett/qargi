@@ -1928,12 +1928,19 @@ class Import:
             parts = f["rel"][len(OLD_LEDGER_TOP):].split("/")
             t = self.target(f)
             if parts != ["HEAD"] and not (len(parts) == 5 and CR.OID_RE.fullmatch(parts[0]) and (parts[1] == "root" or CR.OID_RE.fullmatch(parts[1]))
-                                          and CR.HEX64_RE.fullmatch(parts[2]) and CR.ENV_RE.fullmatch(parts[3]) and OLD_NAME_RE.fullmatch(parts[4])):
+                                          and CR.ENV_RE.fullmatch(parts[3]) and OLD_NAME_RE.fullmatch(parts[4])):  # parts[2]: the gate looks below any digest
                 items.append(Item(f, t, data, "left", why="outside the layout of the ledger (check-record-1/TREE/BASE/DIGEST/ENV/)"))
             else:
                 items.append(self.create_item(f, t, data))
         n = sum(CR.REC_NAME_RE.fullmatch(it.f["rel"].rsplit("/", 1)[-1]) is not None and it.action != "left" for it in items)
-        return items, ["  ledger: %d record(s) of version 1 are taken along, not verified: qargi gate refuses the keys they stand under" % n] if n else []
+        if not n:
+            return items, []
+        ledger = os.environ.get("GATE_LEDGER")
+        if ledger and os.path.abspath(ledger) != os.path.join(self.roots.state, "check-records"):
+            then = "but the gate of this seat looks in the ledger GATE_LEDGER names (%s): copy check-record-1 there before the next gate run, or a fail of version 1 is not seen" % clean(ledger)[:200]
+        else:
+            then = "qargi gate refuses the keys they stand under"
+        return items, ["  ledger: %d record(s) of version 1 are taken along, not verified: %s" % (n, then)]
 
     def ledger_dir(self, top=LEDGER_TOP):
         """The directory of TOP below the state directory, once no link is on the way to it."""
