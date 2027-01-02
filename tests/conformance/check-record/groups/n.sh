@@ -1,10 +1,10 @@
 # shellcheck shell=bash source=../lib.sh
-# Group N of check-record/1: the ledger chain and the append lock (spec 9.2, 9.4, 11.5). Sourcing runs nothing.
+# Group N of check-record/2: the ledger chain and the append lock (spec 9.2, 9.4, 11.5). Sourcing runs nothing.
 
 # n_running PID: the process exists and is not a zombie.
 n_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
-# n_rel FILE: the record's path relative to L/check-record-1/, as HEAD names it.
-n_rel() { printf '%s' "${1#"$L"/check-record-1/}"; }
+# n_rel FILE: the record's path relative to L/check-record-2/, as HEAD names it.
+n_rel() { printf '%s' "${1#"$L"/check-record-2/}"; }
 # n_k01: K01 on a fresh ledger; sets CHECKS and K1.
 n_k01() {
   mkfixrepo
@@ -41,44 +41,45 @@ n_n04() {
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 1 error
 }
-# n_records_are DIR NAME...: the record and signature files of DIR are exactly NAMES.
+# n_records_are DIR NAME...: the record files of DIR are exactly NAMES.
 n_records_are() {
   local d=$1 want have; shift
   want=$(printf '%s\n' "$@" | LC_ALL=C sort)
   have=$( [ -d "$d" ] && find "$d" -maxdepth 1 -type f ! -name lock ! -name '*.log' ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
   [ "$have" = "$want" ] || fail "$(n_rel "$d") holds [$(printf '%s' "$have" | tr '\n' ' ')], wanted [$(printf '%s' "$want" | tr '\n' ' ')]"
 }
-# n_chain LEDGER COUNT [tree]: COUNT records chained by ledger_prev (and tree_prev), HEAD at the last.
+# n_chain LEDGER COUNT [tree]: COUNT records chained by ledgerPrev (and treePrev), HEAD at the last.
 n_chain() {
   local out
-  out=$(python3 -I - "$@" 2>&1 <<'PY'
-import hashlib, json, os, re, sys
+  out=$(python3 -IB - "$CR_DIR" "$@" 2>&1 <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+import record
 led, count = sys.argv[1], int(sys.argv[2])
 tree = len(sys.argv) > 3 and sys.argv[3] == 'tree'
-root = os.path.join(led, 'check-record-1')
+root = os.path.join(led, 'check-record-2')
 recs = []
 for d, _, fs in os.walk(root):
     for f in fs:
-        if re.fullmatch(r'[0-9]{4}\.(pending|pass|fail|aborted)\.json', f):
+        if record.NAME_RE.match(f):
             p = os.path.join(d, f)
-            b = open(p, 'rb').read()
-            r = json.loads(b)
-            recs.append((r['ledger_seq'], r, hashlib.sha256(b).hexdigest(), os.path.relpath(p, root)))
+            s, h = record.load(p)
+            recs.append((s['predicate']['ledgerSeq'], s['predicate'], h, os.path.relpath(p, root)))
 recs.sort(key=lambda x: x[0])
 bad = []
 seqs = [x[0] for x in recs]
 if seqs != list(range(count)):
-    bad.append('ledger_seq values %s, wanted 0 to %d' % (seqs, count - 1))
+    bad.append('ledgerSeq values %s, wanted 0 to %d' % (seqs, count - 1))
 else:
     for i, (_, r, _, p) in enumerate(recs):
         want = None if i == 0 else recs[i - 1][2]
-        if r['ledger_prev'] != want:
-            bad.append('%s: ledger_prev %s, wanted %s' % (p, r['ledger_prev'], want))
-        if tree and r['tree_prev'] != want:
-            bad.append('%s: tree_prev %s, wanted %s' % (p, r['tree_prev'], want))
-    prevs = [x[1]['ledger_prev'] for x in recs]
+        if r['ledgerPrev'] != want:
+            bad.append('%s: ledgerPrev %s, wanted %s' % (p, r['ledgerPrev'], want))
+        if tree and r['treePrev'] != want:
+            bad.append('%s: treePrev %s, wanted %s' % (p, r['treePrev'], want))
+    prevs = [x[1]['ledgerPrev'] for x in recs]
     if len(set(prevs)) != len(prevs):
-        bad.append('two records share a ledger_prev')
+        bad.append('two records share a ledgerPrev')
     try:
         head = open(os.path.join(root, 'HEAD')).read()
     except OSError as e:
@@ -102,24 +103,24 @@ fx_N01() {
   local p f
   n_k01
   p=$K1/0000.pending.json; f=$K1/0001.pass.json
-  expect_eq "$(jget "$p" /ledger_seq)" 0 "/ledger_seq of 0000.pending.json"
-  expect_eq "$(jget "$p" /ledger_prev)" null "/ledger_prev of 0000.pending.json"
-  expect_eq "$(jget "$p" /tree_prev)" null "/tree_prev of 0000.pending.json"
-  expect_eq "$(jget "$f" /ledger_seq)" 1 "/ledger_seq of 0001.pass.json"
-  expect_eq "$(jget "$f" /ledger_prev)" "$(sha256_file "$p")" "/ledger_prev of 0001.pass.json"
-  expect_eq "$(jget "$f" /tree_prev)" "$(sha256_file "$p")" "/tree_prev of 0001.pass.json"
-  expect_eq "$(jget "$f" /run_id)" "$(jget "$p" /run_id)" "/run_id of 0001.pass.json"
+  expect_eq "$(rget "$p" /ledgerSeq)" 0 "/ledgerSeq of 0000.pending.json"
+  expect_eq "$(rget "$p" /ledgerPrev)" null "/ledgerPrev of 0000.pending.json"
+  expect_eq "$(rget "$p" /treePrev)" null "/treePrev of 0000.pending.json"
+  expect_eq "$(rget "$f" /ledgerSeq)" 1 "/ledgerSeq of 0001.pass.json"
+  expect_eq "$(rget "$f" /ledgerPrev)" "$(rhash "$p")" "/ledgerPrev of 0001.pass.json"
+  expect_eq "$(rget "$f" /treePrev)" "$(rhash "$p")" "/treePrev of 0001.pass.json"
+  expect_eq "$(rget "$f" /runId)" "$(rget "$p" /runId)" "/runId of 0001.pass.json"
   n_chain "$L" 2 tree
 }
 
 fx_N02() {
   local s1pass p
   n_n02
-  s1pass=$(sha256_file "$K1/0001.pass.json")
+  s1pass=$(rhash "$K1/0001.pass.json")
   p=$K2/0000.pending.json
-  expect_eq "$(jget "$p" /ledger_seq)" 2 "/ledger_seq of S2's 0000.pending.json"
-  expect_eq "$(jget "$p" /ledger_prev)" "$s1pass" "/ledger_prev of S2's 0000.pending.json"
-  expect_eq "$(jget "$p" /tree_prev)" "$s1pass" "/tree_prev of S2's 0000.pending.json"
+  expect_eq "$(rget "$p" /ledgerSeq)" 2 "/ledgerSeq of S2's 0000.pending.json"
+  expect_eq "$(rget "$p" /ledgerPrev)" "$s1pass" "/ledgerPrev of S2's 0000.pending.json"
+  expect_eq "$(rget "$p" /treePrev)" "$s1pass" "/treePrev of S2's 0000.pending.json"
   n_chain "$L" 4 tree
 }
 
@@ -145,14 +146,14 @@ fx_N03() {
 fx_N04() {
   local a
   n_n04
-  n_records_are "$K1" 0000.pending.json 0000.pending.json.sig 0001.aborted.json 0001.aborted.json.sig
+  n_records_are "$K1" 0000.pending.json 0001.aborted.json
   a=$K1/0001.aborted.json
-  expect_eq "$(jget "$a" /result)" aborted "/result"
-  expect_eq "$(jget "$a" /reason)" infrastructure "/reason"
-  expect_eq "$(jget "$a" /prev)" "$(sha256_file "$K1/0000.pending.json")" "/prev"
-  expect_eq "$(jget "$a" /failed_step)" null "/failed_step"
-  python3 -I -c 'import json, sys; sys.exit(0 if all(s["result"] == "not-run" for s in json.load(open(sys.argv[1], "rb"))["steps"]) else 1)' "$a" \
-    || fail "a step of the aborted record is not not-run: $(jget "$a" /steps)"
+  expect_eq "$(rget "$a" /result)" aborted "/result"
+  expect_eq "$(rget "$a" /reason)" infrastructure "/reason"
+  expect_eq "$(rget "$a" /prev)" "$(rhash "$K1/0000.pending.json")" "/prev"
+  expect_eq "$(rget "$a" /failedStep)" null "/failedStep"
+  rget "$a" /steps | python3 -I -c 'import json, sys; sys.exit(0 if all(s["result"] == "not-run" for s in json.load(sys.stdin)) else 1)' \
+    || fail "a step of the aborted record is not not-run: $(rget "$a" /steps)"
   n_chain "$L" 2
   gate check --commit "$S1" --checks "$CHECKS"
   expect_status 1 none
@@ -164,11 +165,11 @@ fx_N05() {
   cp -p "$FX/blob.saved" "$BLOB_PATH" || fail "cannot restore the object"
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
-  n_records_are "$K1" 0000.pending.json 0000.pending.json.sig 0001.aborted.json 0001.aborted.json.sig \
-    0002.pending.json 0002.pending.json.sig 0003.pass.json 0003.pass.json.sig
+  n_records_are "$K1" 0000.pending.json 0001.aborted.json \
+    0002.pending.json 0003.pass.json
   p=$K1/0002.pending.json
-  expect_eq "$(jget "$p" /prev)" "$(sha256_file "$K1/0001.aborted.json")" "/prev of 0002.pending.json"
-  expect_eq "$(jget "$p" /ledger_seq)" 2 "/ledger_seq of 0002.pending.json"
+  expect_eq "$(rget "$p" /prev)" "$(rhash "$K1/0001.aborted.json")" "/prev of 0002.pending.json"
+  expect_eq "$(rget "$p" /ledgerSeq)" 2 "/ledgerSeq of 0002.pending.json"
   n_chain "$L" 4
   gate check --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
@@ -176,7 +177,7 @@ fx_N05() {
 
 fx_N06() {
   n_n02
-  rm -f "$K1/0001.pass.json" "$K1/0001.pass.json.sig"
+  rm -f "$K1/0001.pass.json"
   cr_verify audit "$L"
   [ "$CR_VRC" = 1 ] && printf '%s\n' "$CR_VOUT" | grep -q '^audit broken' \
     || fail "the audit does not report a broken ledger (exit $CR_VRC): $(cr_vtail)"
@@ -189,23 +190,23 @@ fx_N07() {
   local p
   n_k01
   p=$K1/0000.pending.json
-  printf '0 %s %s\n' "$(sha256_file "$p")" "$(n_rel "$p")" > "$L/check-record-1/HEAD"
+  printf '0 %s %s\n' "$(rhash "$p")" "$(n_rel "$p")" > "$L/check-record-2/HEAD"
   n_s2
   gate run --commit "$S2" --checks "$CHECKS"
   expect_status 0 pass
-  expect_eq "$(jget "$K2/0000.pending.json" /ledger_seq)" 2 "/ledger_seq of S2's 0000.pending.json"
-  expect_eq "$(cat "$L/check-record-1/HEAD")" "3 $(sha256_file "$K2/0001.pass.json") $(n_rel "$K2/0001.pass.json")" "HEAD"
+  expect_eq "$(rget "$K2/0000.pending.json" /ledgerSeq)" 2 "/ledgerSeq of S2's 0000.pending.json"
+  expect_eq "$(cat "$L/check-record-2/HEAD")" "3 $(rhash "$K2/0001.pass.json") $(n_rel "$K2/0001.pass.json")" "HEAD"
   n_chain "$L" 4
 }
 
 fx_N08() {
   n_k01
-  printf '1 %s %s\n' "$(sha256_str tampered)" "$(n_rel "$K1/0001.pass.json")" > "$L/check-record-1/HEAD"
+  printf '1 %s %s\n' "$(sha256_str tampered)" "$(n_rel "$K1/0001.pass.json")" > "$L/check-record-2/HEAD"
   n_s2
   gate run --commit "$S2" --checks "$CHECKS"
   expect_status 1 invalid
-  [ -z "$(find "$L/check-record-1/$TREE_S1/$P2" -type f \( -name '*.json' -o -name '*.sig' \) -print -quit 2>/dev/null)" ] \
-    || fail "a record was written for S2: $(find "$L/check-record-1/$TREE_S1/$P2" -type f -name '*.json' | tr '\n' ' ')"
+  [ -z "$(find "$L/check-record-2/$TREE_S1/$P2" -type f -name '*.json' -print -quit 2>/dev/null)" ] \
+    || fail "a record was written for S2: $(find "$L/check-record-2/$TREE_S1/$P2" -type f -name '*.json' | tr '\n' ' ')"
 }
 
 # the harness marks the release before it unlocks: a pending record seen without the mark was written under the lock
@@ -213,7 +214,7 @@ fx_N09() {
   mkfixrepo
   mkchecks 'a true\n'
   K1=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
-  mkdir -p "$L/check-record-1"
+  mkdir -p "$L/check-record-2"
   python3 -I -c '
 import fcntl, os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
@@ -222,7 +223,7 @@ open(sys.argv[2], "w").close()
 time.sleep(3)
 open(sys.argv[3], "w").close()
 fcntl.flock(fd, fcntl.LOCK_UN)
-' "$L/check-record-1/append.lock" "$FX/held" "$FX/released" &
+' "$L/check-record-2/append.lock" "$FX/held" "$FX/released" &
   wait_for "$FX/held" 10 || fail "the harness could not take the append lock"
   gate_bg A run --commit "$S1" --checks "$CHECKS"
   while n_running "$BG_PID"; do

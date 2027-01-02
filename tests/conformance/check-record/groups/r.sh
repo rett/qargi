@@ -6,10 +6,10 @@ r_lines() { CHECKS=$W/checks; printf '%s\n' "$@" > "$CHECKS"; }
 r_key() {
   D=$(digest "$CHECKS") || fail "digest.py failed on the checks file"
   K=$(keydir "$TREE_S1" "$B0" "$D" none)
-  KR=${K#"$L/check-record-1/"}
+  KR=${K#"$L/check-record-2/"}
 }
-r_jeq() { expect_eq "$(jget "$1" "$2")" "$3" "$(basename "$1") $2"; }
-r_records() { ledger_files | grep -v '\.sig$'; }
+r_jeq() { expect_eq "$(rget "$1" "$2")" "$3" "$(basename "$1") $2"; }
+r_records() { ledger_files; }
 r_expect_fail() {
   expect_status 1 fail
   expect_eq "$ST_TREE" "$TREE_S1" "status line tree"
@@ -18,7 +18,7 @@ r_expect_fail() {
   expect_eq "$ST_ENV" none "status line env"
   expect_eq "$(r_records)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.fail.json")" "the records in the ledger"
   r_jeq "$K/0001.fail.json" /result fail
-  r_jeq "$K/0001.fail.json" /failed_step "$1"
+  r_jeq "$K/0001.fail.json" /failedStep "$1"
   r_jeq "$K/0001.fail.json" /reason "$2"
 }
 r_expect_pass() {
@@ -29,7 +29,7 @@ r_expect_pass() {
   expect_eq "$ST_ENV" none "status line env"
   expect_eq "$(r_records)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.pass.json")" "the records in the ledger"
   r_jeq "$K/0001.pass.json" /result pass
-  r_jeq "$K/0001.pass.json" /failed_step null
+  r_jeq "$K/0001.pass.json" /failedStep null
   r_jeq "$K/0001.pass.json" /reason null
 }
 r_after() {
@@ -285,7 +285,7 @@ fx_R16() {
   name=${refs%% *}
   [[ $name =~ ^refs/check-record/subject/[0-9a-f]{32}$ ]] || fail "the subject ref '$name' is not named with 32 lowercase hex"
   expect_eq "${refs#* }" "$S1" "the commit the subject ref points at"
-  r_jeq "$K/0000.pending.json" /run_id "${name##*/}"
+  r_jeq "$K/0000.pending.json" /runId "${name##*/}"
   gate_wait run1
   r_expect_pass
   expect_eq "$(r_refs)" "" "subject refs in the real repository after the call"
@@ -308,7 +308,7 @@ fx_R17() {
   gate_wait run1
   expect_status 0 pass
   r_jeq "$K/0001.pass.json" /key/tree "$tree_u"
-  r_jeq "$K/0001.pass.json" /subject/commit "$u"
+  expect_eq "$(rcommit "$K/0001.pass.json")" "$u" "the subject commit of 0001.pass.json"
   expect_eq "$(r_refs)" "" "subject refs in the real repository after the call"
   gate check --commit "$u" --checks "$CHECKS"
   expect_status 0 pass
@@ -337,12 +337,12 @@ fx_R19() {
   r_key
   gate_bg run1 run --commit "$S1" --checks "$CHECKS"
   wait_for "$K/0000.pending.json" 30 || fail "the pending record did not appear"
-  cr_git -C "$REPO" update-ref refs/check-record/1/x "$B0" || fail "cannot make refs/check-record/1/x"
+  cr_git -C "$REPO" update-ref refs/check-record/2/x "$B0" || fail "cannot make refs/check-record/2/x"
   cr_git -C "$REPO" update-ref "refs/check-record/subject/$other" "$S1" || fail "cannot make a subject ref"
   cr_git -C "$REPO" update-ref refs/check-record/preview/y "$B0" || fail "cannot make refs/check-record/preview/y"
   gate_wait run1
   r_expect_pass
-  expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/1/x)" "$B0" "refs/check-record/1/x"
+  expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/2/x)" "$B0" "refs/check-record/2/x"
   expect_eq "$(cr_git -C "$REPO" rev-parse "refs/check-record/subject/$other")" "$S1" "the harness's subject ref"
   expect_eq "$(cr_git -C "$REPO" rev-parse refs/check-record/preview/y)" "$B0" "refs/check-record/preview/y"
   r_after pass 0

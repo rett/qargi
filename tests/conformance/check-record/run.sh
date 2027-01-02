@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Driver of the check-record/1 conformance suite (fixtures-plan.md; README.md here). It runs the fixtures of groups/*.sh against the
+# Driver of the check-record/2 conformance suite (fixtures-plan.md; README.md here). It runs the fixtures of groups/*.sh against the
 # implementation named by GATE_IMPL, the command prefix that takes the verbs of spec section 13 (for example "qargi gate", or
 # "sh /path/gate.sh"), and prints one line per fixture:
 #   ok ID                 the fixture holds
@@ -175,10 +175,10 @@ drv_selftest() {
   printf '#!/bin/sh\nexec make test\n' > "$T/run-tests.sh"
   st_eq "$(sha256_file "$T/checks")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "spec 5: sha256 of the example checks file"
   st_eq "$(sha256_file "$T/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "spec 5: sha256 of the example pin"
-  st_eq "$(digest "$T/checks" "$T/run-tests.sh")" 06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb "digest.py: the worked digest of spec 5"
+  st_eq "$(digest "$T/checks" "$T/run-tests.sh")" 11c6e27d3ea35e4eedeeac73f8a1c1ba9143a0fde7a0f225b1758182713acb6d "digest.py: the worked digest of spec 5"
   printf 'x\n' > "$T/b.sh"; printf 'y\n' > "$T/a.sh"
   st_eq "$(digest "$T/checks" "$T/b.sh" "$T/a.sh")" "$(digest "$T/checks" "$T/a.sh" "$T/b.sh")" "digest.py: pin order does not matter (D02)"
-  st_eq "$(python3 -I "$CR_DIR/digest.py" --bytes "$T/checks")" '{"file_sha256":"1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667","pins":[],"schema":"check-record/1"}' "digest.py: the canonical bytes with no pins"
+  st_eq "$(python3 -I "$CR_DIR/digest.py" --bytes "$T/checks")" '{"file_sha256":"1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667","pins":[],"schema":"check-record/2"}' "digest.py: the canonical bytes with no pins"
   python3 -I "$CR_DIR/digest.py" "$T/nosuchfile" 2>/dev/null; st_eq "$?" 2 "digest.py: a missing file is exit 2"
   d=$T/prof; mkdir "$d"
   st_eq "$(python3 -I "$CR_DIR/profile.py" write none --network host --unshare '' --out "$d/none.json")" e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe "profile.py: none"
@@ -245,8 +245,8 @@ drv_selftest_engine() {
 printf '%s\n' "$*" >> "$TMPDIR/stub.args"
 env > "$TMPDIR/stub.env"
 case "$1" in
-  run) echo "check-record/1 pass tree=aaaa base=bbbb digest=cccc env=none"; exit 0 ;;
-  check) echo "check-record/1 none tree=aaaa base=root digest=cccc env=none"; exit 1 ;;
+  run) echo "check-record/2 pass tree=aaaa base=bbbb digest=cccc env=none"; exit 0 ;;
+  check) echo "check-record/2 none tree=aaaa base=root digest=cccc env=none"; exit 1 ;;
   *) echo "usage" >&2; exit 2 ;;
 esac
 EOF
@@ -260,7 +260,7 @@ if w == "usage":
     print("verify-record.py: a trust set that is missing", file=sys.stderr)
     sys.exit(2)
 if w == "silent":
-    print("check-record/1 pass tree=x")
+    print("check-record/2 pass tree=x")
     sys.exit(0)
 print("ok 0000.pending.json" if w != "invalid" else "invalid 0000.pending.json: stub")
 print("verdict " + ("pass" if w == "exit1" else w))
@@ -324,10 +324,10 @@ fx_K06() {
   jget "$W/j.json" /zz >/dev/null && fail "a missing pointer is found"
   is_canonical "$W/j.json" || fail "not canonical"
   printf '{ "a":1}' > "$W/k.json"; is_canonical "$W/k.json" && fail "a spaced file is canonical"
-  expect_eq "$(keydir t b d e)" "$L/check-record-1/t/b/d/e" "keydir"
+  expect_eq "$(keydir t b d e)" "$L/check-record-2/t/b/d/e" "keydir"
   local k; k=$(keydir t b d e); mkdir -p "$k"
-  : > "$k/0000.pending.json"; : > "$k/0000.pending.json.sig"; : > "$k/lock"; : > "$k/0000.log"; : > "$k/.tmp.x"; : > "$L/check-record-1/HEAD"; : > "$L/check-record-1/append.lock"
-  expect_eq "$(ledger_files | tr '\n' ' ')" "t/b/d/e/0000.pending.json t/b/d/e/0000.pending.json.sig " "ledger_files"
+  : > "$k/0000.pending.json"; : > "$k/lock"; : > "$k/0000.log"; : > "$k/.tmp.x"; : > "$L/check-record-2/HEAD"; : > "$L/check-record-2/append.lock"
+  expect_eq "$(ledger_files | tr '\n' ' ')" "t/b/d/e/0000.pending.json " "ledger_files"
   snap_ledger; ( expect_ledger_unchanged ) || fail "an unchanged ledger is reported as changed"
   expect_eq "$(sha256_str abc)" ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad "sha256_str"
   listener_start net tcp "127.0.0.1:$FIX_PORT"
@@ -360,71 +360,27 @@ fx_Z03() { need_overlay; }
 EOF
   cat > "$g/x.sh" <<'EOF'
 fx_X01() { fx_unsandboxed; skip "plain skip, unsandboxed"; }
-fx_X02() { mkdir -p "$L2/check-record-1/t/b/d/none"; : > "$L2/check-record-1/t/b/d/none/0000.pending.json"; }
-fx_X03() { nohook all; mkdir -p "$L2/check-record-1/t/b/d/none"; : > "$L2/check-record-1/t/b/d/none/0000.pending.json"; }
+fx_X02() { mkdir -p "$L2/check-record-2/t/b/d/none"; : > "$L2/check-record-2/t/b/d/none/0000.pending.json"; }
+fx_X03() { nohook all; mkdir -p "$L2/check-record-2/t/b/d/none"; : > "$L2/check-record-2/t/b/d/none/0000.pending.json"; }
 EOF
   cat > "$g/v.sh" <<'EOF'
-fx_V01() { mkdir -p "$L/check-record-1/t/b/d/none"; : > "$L/check-record-1/t/b/d/none/0000.pending.json"; }
+fx_V01() { mkdir -p "$L/check-record-2/t/b/d/none"; : > "$L/check-record-2/t/b/d/none/0000.pending.json"; }
 EOF
-  # a real ledger for the hooks against the real verify-record.py: the records are written by this independent helper, never by the implementation
-  cat > "$T/mkrec.py" <<'EOF'
-import hashlib, json, os, shutil, subprocess, sys, tempfile
-ledger, keyfile, tree, base, commit, checks, sandbox_sha = sys.argv[1:8]
-principal = 'qargi-00000000000000a1'
-def canon(o): return json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
-def sha(b): return hashlib.sha256(b).hexdigest()
-data = open(checks, 'rb').read()
-dig = sha(canon({'file_sha256': sha(data), 'pins': [], 'schema': 'check-record/1'}))
-log = b'log of the run\n'
-root = os.path.join(ledger, 'check-record-1')
-kd = os.path.join(root, tree, base, dig, 'none')
-os.makedirs(kd)
-with open(os.path.join(kd, '0000.log'), 'wb') as f:
-    f.write(log)
-def record(seq, result, prev):
-    return {'schema': 'check-record/1', 'seq': seq, 'prev': prev, 'ledger_seq': seq, 'ledger_prev': prev, 'tree_prev': prev,
-            'run_id': '%032x' % 7, 'result': result,
-            'key': {'tree': tree, 'base': base, 'checks_digest': dig, 'env': 'none'},
-            'subject': {'commit': commit, 'parents': [base], 'object_format': 'sha1'},
-            'checks': {'file_sha256': sha(data), 'pins': [], 'ignored_paths': []},
-            'steps': [{'name': 'a', 'command': 'true', 'result': 'pass' if result == 'pass' else 'not-run',
-                       'exit': 0 if result == 'pass' else None, 'seconds': 1 if result == 'pass' else None, 'reason': None}],
-            'failed_step': None, 'reason': None, 'ignored': [],
-            'runner': {'host': 'test-host-1', 'sandbox': {'id': 'default', 'sha256': sandbox_sha},
-                       'shell': 'bash -e -o pipefail -c', 'signer': principal, 'tool': 'selftest-builder/1'},
-            'started': '2026-01-01T00:00:00Z', 'ended': '2026-01-01T00:00:05Z' if result == 'pass' else None,
-            'log': {'sha256': sha(log), 'bytes': len(log)} if result == 'pass' else None}
-prev = None
-for seq, result in ((0, 'pending'), (1, 'pass')):
-    name = '%04d.%s.json' % (seq, result)
-    body = canon(record(seq, result, prev))
-    with open(os.path.join(kd, name), 'wb') as f:
-        f.write(body)
-    tmp = tempfile.mkdtemp()
-    msg = os.path.join(tmp, 'm')
-    with open(msg, 'wb') as f:
-        f.write(body)
-    subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', 'check-record/1', '-f', keyfile, msg], check=True)
-    os.replace(msg + '.sig', os.path.join(kd, name + '.sig'))
-    shutil.rmtree(tmp)
-    prev = sha(body)
-    with open(os.path.join(root, 'HEAD'), 'w') as f:
-        f.write('%d %s %s\n' % (seq, prev, os.path.relpath(os.path.join(kd, name), root)))
-print(dig)
-EOF
+  # a real ledger for the hooks against the real verify-record.py: the records are written by record.py, never by the implementation
   cat > "$g/r.sh" <<'EOF'
 # r_ledger: a valid ledger in $L (a pending and a pass record of S1); sets RDIG and RKD (the key directory).
 r_ledger() {
   mkfixrepo
   mkchecks 'a true\n'
-  RDIG=$(python3 -I "$CR_GROUPS_DIR/../mkrec.py" "$L" "$KEY" "$TREE_S1" "$B0" "$S1" "$CHECKS" "$SHA_DEFAULT") || fail "the record helper failed"
+  RDIG=$(digest "$CHECKS")
+  python3 -IB "$CR_DIR/record.py" pair "$L" "$KEY" "$REPO" "$S1" "$CHECKS" none default "$SHA_DEFAULT" || fail "the record helper failed"
   RKD=$(keydir "$TREE_S1" "$B0" "$RDIG" none)
   expect_file "$RKD/0001.pass.json"
 }
 fx_R01() { r_ledger; }
 fx_R02() { r_ledger; printf ' ' >> "$RKD/0001.pass.json"; }
-fx_R03() { r_ledger; rm "$L/check-record-1/HEAD"; }
-fx_R04() { mkfixrepo; mkdir -p "$L/check-record-1/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none"; : > "$L/check-record-1/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none/0000.pending.json"; }
+fx_R03() { r_ledger; rm "$L/check-record-2/HEAD"; }
+fx_R04() { mkfixrepo; mkdir -p "$L/check-record-2/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none"; : > "$L/check-record-2/$TREE_S1/root/$(printf 'ab%.0s' $(seq 32))/none/0000.pending.json"; }
 fx_R05() { r_ledger; FX_TRUST=$FX/gone-trust; }
 EOF
   cat > "$g/bad.sh" <<'EOF'
@@ -492,7 +448,7 @@ EOF
     st_eq "$(echo "$out" | grep -c '^ok R01$')" 1 "real verifier: a valid ledger passes the key hook and the audit"
     st_eq "$(echo "$out" | grep -c '^not ok R02: the reference verifier does not accept the records of .*verdict .invalid., exit 1')" 1 "real verifier: a damaged record is not ok (verdict invalid, exit 1)"
     st_eq "$(echo "$out" | grep -c '^not ok R03: the ledger audit reports a broken ledger (exit 1)')" 1 "real verifier: a broken ledger chain is not ok (audit exit 1)"
-    st_eq "$(echo "$out" | grep -c '^not ok R04: the reference verifier cannot check the records of .*exit 2, a usage or trust error.*root key needs --trust')" 1 "real verifier: a root key without --trust is a loud failure (exit 2)"
+    st_eq "$(echo "$out" | grep -c '^not ok R04: the reference verifier cannot check the records of .*exit 2, a usage or trust error.*a key without a base needs --trust DIR')" 1 "real verifier: a root key without --trust is a loud failure (exit 2)"
     st_eq "$(echo "$out" | grep -c '^not ok R05: the reference verifier cannot check the records of .*exit 2')" 1 "real verifier: FX_TRUST reaches the verifier as --trust (a missing trust directory is exit 2)"
   else
     echo "selftest note: ssh-keygen is absent; the hooks are not run against the real verifier"

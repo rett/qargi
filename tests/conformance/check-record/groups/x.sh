@@ -76,7 +76,7 @@ fx_X06() {
 }
 
 fx_X07() {
-  local re='^check-record/1 (pass|fail|none) tree=[0-9a-f]{40,64} base=([0-9a-f]{40,64}|root) digest=[0-9a-f]{64} env=[^[:space:]]+$'
+  local re='^check-record/2 (pass|fail|none) tree=[0-9a-f]{40,64} base=([0-9a-f]{40,64}|root) digest=[0-9a-f]{64} env=[^[:space:]]+$'
   mkfixrepo
   mkchecks 'a true\n' "$W/checks-pass"
   mkchecks 'a false\n' "$W/checks-fail"
@@ -84,15 +84,15 @@ fx_X07() {
   gate run --commit "$S1" --checks "$W/checks-pass"
   expect_status 0 pass
   [[ $STATUS =~ $re ]] || fail "the status line of a pass does not match the format: '$STATUS'"
-  expect_eq "$STATUS" "check-record/1 pass tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-pass") env=none" "the status line of a pass"
+  expect_eq "$STATUS" "check-record/2 pass tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-pass") env=none" "the status line of a pass"
   gate run --commit "$S1" --checks "$W/checks-fail"
   expect_status 1 fail
   [[ $STATUS =~ $re ]] || fail "the status line of a fail does not match the format: '$STATUS'"
-  expect_eq "$STATUS" "check-record/1 fail tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-fail") env=none" "the status line of a fail"
+  expect_eq "$STATUS" "check-record/2 fail tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-fail") env=none" "the status line of a fail"
   gate check --commit "$S1" --checks "$W/checks-none"
   expect_status 1 none
   [[ $STATUS =~ $re ]] || fail "the status line of a none does not match the format: '$STATUS'"
-  expect_eq "$STATUS" "check-record/1 none tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-none") env=none" "the status line of a none"
+  expect_eq "$STATUS" "check-record/2 none tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-none") env=none" "the status line of a none"
 }
 
 fx_X08() {  # check is read-only: a ledger directory that does not exist stays absent
@@ -119,10 +119,10 @@ fx_X09() {
   rm -f "$obj"
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 1 error
-  expect_eq "$STATUS" "check-record/1 error tree=$TREE_S1 base=$B0 digest=$dig env=none" "the status line of an aborted run"
+  expect_eq "$STATUS" "check-record/2 error tree=$TREE_S1 base=$B0 digest=$dig env=none" "the status line of an aborted run"
   expect_file "$k/0000.pending.json" "the pending record"
   expect_file "$k/0001.aborted.json" "the aborted record"
-  expect_eq "$(jget "$k/0001.aborted.json" /result)" aborted "/result"
+  expect_eq "$(rget "$k/0001.aborted.json" /result)" aborted "/result"
 }
 
 fx_X10() {

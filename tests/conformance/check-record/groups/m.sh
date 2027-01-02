@@ -41,7 +41,7 @@ m_ledger_has() { [ -n "$(ledger_files)" ]; }
 
 m_subjects() {
   local f
-  while IFS= read -r f; do jget "$f" /subject/commit || fail "$f names no subject commit"; echo; done < <(find "$L" -name '[0-9]*.json' -type f) | sed '/^$/d' | sort -u
+  while IFS= read -r f; do rcommit "$f" || fail "$f names no subject commit"; echo; done < <(find "$L" -name '[0-9]*.json' -type f) | sed '/^$/d' | sort -u
 }
 # X, another commit with the key of M
 m_other() {
@@ -80,14 +80,14 @@ m_ci() {
   local ci=$FX/ci.git
   rm -rf "$ci"
   cr_git init -q --bare "$ci" && cr_git -C "$REPO" push -q "$ci" "$1:refs/heads/dev" &&
-    cr_git -C "$ci" fetch -q "$REM" '+refs/check-record/1/*:refs/check-record/1/*' || fail "cannot make the CI repository"
-  python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$1" --target "$D" --digest "$(digest "$CHECKS")" --env none --require-objects > "$FX/ci.out" 2>&1 < /dev/null
+    cr_ci_fetch "$ci" || fail "cannot make the CI repository"
+  cr_ci "$ci" "$1" --target "$D" --digest "$(digest "$CHECKS")" --env none > "$FX/ci.out"
   sed -n 's/^ci \(accepted\|rejected\) .*/\1/p' "$FX/ci.out"
 }
 # as m_ci with the checks file in place of its digest: docs/flow/gate.md tells a person to ask this before a landing by hand
 m_ci_file() {
   m_ci "$1" >/dev/null
-  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$1" --target "$D" --checks "$CHECKS" --require-objects > "$FX/ci.out" 2>&1 < /dev/null
+  cr_ci "$FX/ci.git" "$1" --target "$D" --checks "$CHECKS" --env none > "$FX/ci.out"
   sed -n 's/^ci \(accepted\|rejected\) .*/\1/p' "$FX/ci.out"
 }
 # COMMIT WORD: what that guide asks without a remote. A record of a commit that is not part of it is said on stderr.
@@ -99,7 +99,7 @@ m_check() {
 
 m_land() { cr_git -C "$REPO" update-ref refs/heads/dev "$1" "$D" || fail "the commit cannot be landed"; m_refs "$D" "$F"; }
 
-m_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/1/$T^{commit}" 2>/dev/null || :; }
+m_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/2/$T^{commit}" 2>/dev/null || :; }
 # another seat merges with --remote and CI accepts its M; then dev is back at D. Sets TIP.
 m_first() {
   m_merger conforming
@@ -583,12 +583,12 @@ fx_M22() {
   m_merger conforming
   gate_bg m merge --into "$M_INTO" --from "$M_FROM" --checks "$CHECKS" -- "${MGR[@]}"
   wait_until 20 m_ledger_has || fail "the gate wrote no record within 20 seconds"
-  cr_git -C "$REPO" update-ref refs/check-record/1/x "$D" || fail "cannot make refs/check-record/1/x"
+  cr_git -C "$REPO" update-ref refs/check-record/2/x "$D" || fail "cannot make refs/check-record/2/x"
   cr_git -C "$REPO" update-ref "$sref" "$D" || fail "cannot make $sref"
   gate_wait m
   expect_status 0 merged
   expect_eq "$(m_parents "$(m_rev refs/heads/dev)")" "$D $F" "parents of the new dev"
-  expect_eq "$(m_rev refs/check-record/1/x)" "$D" "the harness's ref refs/check-record/1/x"
+  expect_eq "$(m_rev refs/check-record/2/x)" "$D" "the harness's ref refs/check-record/2/x"
   expect_eq "$(m_rev "$sref")" "$D" "the harness's ref $sref"
   return 0
 }
@@ -907,20 +907,20 @@ fx_M36() {
   return 0
 }
 
-# the name of a record, and no subject commit in it
+# the name of a record, and a file that is not readable
 fx_M37() {
   local text t c
   m_setup
   mkremote || fail "mkremote failed"
   mkchecks 'a true\n'
   m_merger conforming
-  for text in '{}' '{"subject":{"commit":["x"]}}' deep; do
+  for text in '{}' '{"payload":"e30=","payloadType":"application/vnd.in-toto+json","signatures":[{"keyid":"","sig":""}]}' deep; do
     if [ "$text" = deep ]; then head -c 200000 /dev/zero | tr '\0' '['; else printf '%s' "$text"; fi > "$W/planted"
     rm -f "$FX/plant-index"
     GIT_INDEX_FILE=$FX/plant-index cr_git -C "$REM" update-index --add --cacheinfo \
       "100644,$(cr_git -C "$REM" hash-object -w "$W/planted"),$D/$(digest "$CHECKS")/none/qargi-00000000000000a2/0000.pending.json" &&
       t=$(GIT_INDEX_FILE=$FX/plant-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m planted) &&
-      cr_git -C "$REM" update-ref "refs/check-record/1/$T" "$c" || fail "cannot plant the file"
+      cr_git -C "$REM" update-ref "refs/check-record/2/$T" "$c" || fail "cannot plant the file"
     m_merge --remote "$REM"
     m_expect_refused
     expect_eq "$(ledger_files)" "" "the records of the ledger (${text:0:30})"
@@ -941,7 +941,7 @@ fx_M38() {
   cr_git -C "$REPO" update-ref refs/heads/tested "$M" || fail "cannot hold the commit"
   gate run --commit "$M" --checks "$CHECKS" --ledger "$L2" --key "$KEY2"
   expect_status 0 pass
-  pb=$(jget "$(keydir "$T" "$D" "$dg" none "$L2")/0001.pass.json" /runner/signer) || fail "the record names no signer"
+  pb=$(rget "$(keydir "$T" "$D" "$dg" none "$L2")/0001.pass.json" /runner/signer) || fail "the record names no signer"
   plant_forged "$T" "$(keydir "$T" "$D" "$dg" none "$L2")" "$D/$dg/none/$pb" "$KEY2" 'r["steps"][0]["command"] = "echo a"'
   expect_eq "$(m_ci "$M")" accepted "CI, given the digest alone"
   m_merger conforming
@@ -977,15 +977,15 @@ fx_M40() {
   m_merge --remote "$REM"
   expect_status 1 refused
   m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
-  t=$(sha256_file "$(m_key "$(digest "$CHECKS")")/0001.pass.json")
-  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  t=$(rhash "$(m_key "$(digest "$CHECKS")")/0001.pass.json")
+  cr_git -C "$REM" update-ref -d "refs/check-record/2/$T" || fail "cannot delete the record ref"
   rm -f "$W/marker"
   m_first "$CHECKS"
   m_merger conforming
   m_merge --remote "$REM"
   m_expect_refused
   [ "$(m_tip)" != "$TIP" ] || fail "nothing was pushed"
-  cr_git -C "$REM" cat-file blob "$(m_tip):$D/$(digest "$CHECKS")/none/qargi-00000000000000a1/0001.pass.json" | sha256sum | grep -q "^$t" || fail "the pass that names the fail was not pushed"
+  cr_git -C "$REM" cat-file blob "$(m_tip):$D/$(digest "$CHECKS")/none/qargi-00000000000000a1/0001.pass.json" > "$W/pushed" && [ "$(rhash "$W/pushed")" = "$t" ] || fail "the pass that names the fail was not pushed"
   expect_eq "$(m_ci "$M")" rejected "CI, which sees the gap"
 }
 
@@ -1006,7 +1006,7 @@ fx_M41() {
   cr_git -C "$REM" cat-file -e "$(m_tip):$f" || fail "the fail was not pushed"
   expect_eq "$(m_ci "$M")" rejected "CI after the fail"
   rm -rf "$L" "$L2"
-  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  cr_git -C "$REM" update-ref -d "refs/check-record/2/$T" || fail "cannot delete the record ref"
   y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
   FIX_PORT=0
   gate run --commit "$y" --checks "$CHECKS"
@@ -1123,7 +1123,7 @@ fx_M46() {
   DUR=$(cr_dur 10)
   m_setup_k
   mkremote || fail "mkremote failed"
-  ref=refs/check-record/1/$T
+  ref=refs/check-record/2/$T
   mkchecks "a sleep $DUR\n" "$W/checks-slow"
   y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
   mkchecks 'a false\n' "$W/checks-f"
@@ -1144,7 +1144,7 @@ fx_M46() {
     cr_git -C "$REM" cat-file -e "$(m_tip):$p" || fail "the records of the second merge were not pushed ($part)"
   done
 }
-m_drop_ref() { cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"; }
+m_drop_ref() { cr_git -C "$REM" update-ref -d "refs/check-record/2/$T"; }
 
 # CI does not accept M yet, so there is nothing to protect (condition 9)
 fx_M47() {
@@ -1180,7 +1180,7 @@ fx_M48() {
   expect_status 0 pass
   expect_eq "$(m_ci_file "$n")" accepted "CI on the merge by hand, after the pass of the branch was pushed"
   rm -rf "$L"
-  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  cr_git -C "$REM" update-ref -d "refs/check-record/2/$T" || fail "cannot delete the record ref"
   gate run --commit "$F" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
   expect_eq "$(m_ci_file "$F")" accepted "CI on the branch commit"
@@ -1264,8 +1264,8 @@ fx_M51() {
 #!/bin/bash
 echo >> "$W/fetches"
 case \$(wc -l < "$W/fetches") in
-  2) git --git-dir="$REM" update-ref "refs/check-record/1/$T" $new ;;
-  "\$(cat "$W/n")") git --git-dir="$REM" update-ref "refs/check-record/1/$T" $old ;;
+  2) git --git-dir="$REM" update-ref "refs/check-record/2/$T" $new ;;
+  "\$(cat "$W/n")") git --git-dir="$REM" update-ref "refs/check-record/2/$T" $old ;;
 esac
 exec git-upload-pack "\$@"
 SH
@@ -1275,7 +1275,7 @@ SH
     rm -rf "$L" "$W/fetches" "$W/marker" "$W/merger.log"
     echo "$n" > "$W/n"
     m_refs "$D" "$F"
-    cr_git -C "$REM" update-ref "refs/check-record/1/$T" "$old" || fail "cannot set the record ref"
+    cr_git -C "$REM" update-ref "refs/check-record/2/$T" "$old" || fail "cannot set the record ref"
     m_merger conforming
     m_merge --remote moving
     [ "$WORD" = refused ] || expect_status 0 merged
@@ -1292,7 +1292,7 @@ fx_M52() {
   CHECKS=$W/checks-a
   for part in ref ledger branch-ref branch-ledger; do
     rm -rf "$L" "$W/marker" "$W/merger.log"
-    cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
+    cr_git -C "$REM" update-ref -d "refs/check-record/2/$T"
     c=$F
     case $part in
       ref) m_merger refusing; m_merge --remote "$REM"; expect_status 1 refused ;;
@@ -1328,7 +1328,7 @@ fx_M53() {
   mkchecks 'a true\n' "$W/checks-weak"
   for part in false true; do
     rm -rf "$L"
-    cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
+    cr_git -C "$REM" update-ref -d "refs/check-record/2/$T"
     mkchecks "a true\nb $part\n"
     gate run --commit "$F" --checks "$W/checks-weak" --remote "$REM"
     expect_status 0 pass
@@ -1397,7 +1397,7 @@ fx_M55() {
   gate run --commit "$F" --checks "$CHECKS"
   expect_status 0 pass
   m_check "$F" pass
-  pa=$(jget "$k/0001.pass.json" /runner/signer) || fail "the record names no signer"
+  pa=$(rget "$k/0001.pass.json" /runner/signer) || fail "the record names no signer"
   plant_forged "$T" "$k" "$D/$dg/none/$pa" "$KEY" 'r["steps"][0]["command"] = "echo a"'
   m_merger conforming
   m_merge --ledger "$L2" --key "$KEY2" --remote "$REM"
@@ -1409,4 +1409,53 @@ fx_M55() {
   m_merge
   m_expect_refused
   m_check "$F" invalid
+}
+
+# a record of version 1 for the key of M, in the ledger or in the history of its ref: nothing is run, recorded, pushed or landed (spec 9.5)
+fx_M56() {
+  local old=$L/check-record-1
+  m_setup
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_merger conforming
+  mkdir -p "$old/$T/$D/$SHA_NONE/none" && printf x > "$old/$T/$D/$SHA_NONE/none/0001.fail.json" || fail "cannot make the old record"
+  m_merge
+  m_expect_refused
+  expect_eq "$(ledger_files)" "" "the records of the ledger"
+  mv "$old" "$W/old-ledger" || fail "cannot take the old ledger away"
+  printf x > "$W/old"
+  plant_ref "refs/check-record/1/$T" "check-record/1 $T" - "$D/$SHA_NONE/none/qargi-00000000000000a1/0001.fail.json=$W/old"
+  plant_ref "refs/check-record/1/$T" "check-record/1 $T" "$PLANTED" "$S1/$SHA_NONE/none/qargi-00000000000000a1/0001.fail.json=$W/old"
+  m_merge --remote "$REM"
+  m_expect_refused
+  expect_eq "$(ledger_files)" "" "the records of the ledger after the merge with a remote"
+  expect_eq "$(m_tip)" "" "the record ref"
+  m_merge
+  expect_status 0 merged
+}
+
+# one that appears while the steps run stops the merge before the merger (spec 12, step 5)
+fx_M57() {
+  local dur part
+  m_setup
+  mkremote || fail "mkremote failed"
+  m_merger conforming
+  printf x > "$W/old"
+  for part in ledger remote; do
+    dur=$(cr_dur 4)
+    mkchecks "a sleep $dur\n"
+    gate_bg m merge --into dev --from feat --checks "$CHECKS" --remote "$REM" -- "${MGR[@]}"
+    wait_until 20 alive "sleep $dur" || fail "the step of the merge did not start within 20 seconds"
+    if [ "$part" = ledger ]; then
+      mkdir -p "$L/check-record-1/$T/$D/$SHA_NONE/none" && cp "$W/old" "$L/check-record-1/$T/$D/$SHA_NONE/none/0000.pending.json" || fail "cannot make the old record"
+    else
+      plant_ref "refs/check-record/1/$T" "check-record/1 $T" - "$D/$SHA_NONE/none/qargi-00000000000000a1/0000.pending.json=$W/old"
+    fi
+    alive "sleep $dur" || fail "the step ended before the old record was made: this host is too slow for the fixture"
+    gate_wait m
+    m_expect_refused
+    m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
+    rm -rf "$L/check-record-1"
+  done
+  return 0
 }

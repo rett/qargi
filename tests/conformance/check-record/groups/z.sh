@@ -34,8 +34,8 @@ z_failed() {
   [ "$RC" = 1 ] && [ "$WORD" = fail ] || fail "$1: exit $RC, status '${STATUS:--}', wanted exit 1 and fail (stderr: $(cr_tail "$ERR"))"
   REC=$K/0001.fail.json
   [ -f "$REC" ] || fail "$1: no fail record $REC (the key directory holds: $(ls "$K" 2>/dev/null | tr '\n' ' '))"
-  [ "$(jget "$REC" /reason)" = "$2" ] || fail "$1: /reason is '$(jget "$REC" /reason)', wanted $2"
-  [ "$(jget "$REC" /failed_step)" = a ] || fail "$1: /failed_step is '$(jget "$REC" /failed_step)', wanted a"
+  [ "$(rget "$REC" /reason)" = "$2" ] || fail "$1: /reason is '$(rget "$REC" /reason)', wanted $2"
+  [ "$(rget "$REC" /failedStep)" = a ] || fail "$1: /failedStep is '$(rget "$REC" /failedStep)', wanted a"
 }
 
 z_refused() {
@@ -162,7 +162,7 @@ fx_Z01() {
   z_run
   z_failed "cat of the secret" exit
   local e
-  e=$(jget "$REC" /steps/0/exit)
+  e=$(rget "$REC" /steps/0/exit)
   case $e in ''|null|0) fail "/steps/0/exit is '$e', wanted a non-zero status" ;; esac
   expect_file "$K/0000.log" "the log of the run"
   ! grep -qF "$(cat "$FIX_SECRET")" "$K/0000.log" || fail "the log holds the content of the secret"
@@ -365,7 +365,7 @@ fx_Z18() {
   z_checks 'a "$FIX_HOME/tool/t.sh"' 'b test ! -e "$FIX_SECRET"'
   z_run --sandbox tool
   z_passed "the run under tool"
-  expect_eq "$(ledger_files | sed 's,/[^/]*$,,' | LC_ALL=C sort -u)" "${K#"$L"/check-record-1/}" "the key directories of the ledger"
+  expect_eq "$(ledger_files | sed 's,/[^/]*$,,' | LC_ALL=C sort -u)" "${K#"$L"/check-record-2/}" "the key directories of the ledger"
   gate check --commit "$SZ" --checks "$CHECKS"
   expect_status 0 pass
 }
