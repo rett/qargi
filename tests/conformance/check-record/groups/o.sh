@@ -747,8 +747,11 @@ fx_O31() {
   [ "$(cr_git -C "$FX/ci.git" rev-parse --is-shallow-repository)" = true ] || fail "the setup is not shallow"
   o_decide "$S1" "$B0" "$d" none
   o_expect_ci accepted pass
-  cr_git -C "$FX/ci.git" update-ref -d "$ref"
-  cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$REM" "+$ref:$ref" || fail "cannot fetch the record ref with --depth 1"
+  # a new repository: in the first one the objects of the whole history are still there, and nothing is cut
+  rm -rf "$FX/ci.git"
+  cr_git init -q --bare --object-format="$(cr_git -C "$REPO" rev-parse --show-object-format)" "$FX/ci.git" &&
+    cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$FX/whole.git" '+refs/ci/*:refs/ci/*' &&
+    cr_git -C "$FX/ci.git" fetch -q --depth 1 "file://$REM" "+$ref:$ref" || fail "cannot fetch the record ref with --depth 1"
   [ "$(cr_git -C "$FX/ci.git" rev-list --count "$ref")" = 1 ] || fail "the record ref is not cut"
   cr_ci "$FX/ci.git" "$S1" --target "$B0" --digest "$d" --env none >"$FX/o-shallow.out"
   expect_eq "$?" 2 "the exit of the ci mode with a cut history of the record ref"
