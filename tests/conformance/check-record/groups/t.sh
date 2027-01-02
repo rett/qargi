@@ -328,7 +328,7 @@ fx_T26() {
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
 }
 
-# ERRATA.md E4 condition 9
+# spec 6.3
 fx_T27() {
   t_setup
   local wt=$FX/t27/wt i

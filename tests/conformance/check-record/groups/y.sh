@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Y of the check-record/2 suite: the bootstrap rule (spec 10.4) and the qargi-owner policy (ERRATA.md E2, E4). y_* helpers are used only here.
+# Group Y of the check-record/2 suite: the bootstrap rule (spec 10.4) and the qargi-owner policy (spec 10.5). y_* helpers are used only here.
 
 
 y_setup() {
@@ -203,7 +203,7 @@ fx_Y07() {
   y_expect rejected
 }
 
-# --- the qargi-owner policy (ERRATA.md E2)
+# --- the qargi-owner policy (spec 10.5)
 
 fx_Y08() {
   local c
@@ -509,7 +509,7 @@ fx_Y28() {
   y_usage 'a pins file that does not exist' "$@"
 }
 
-# --- ERRATA.md E4
+# --- what a bootstrap commit may not hide (spec 2.1, 10.3 and 10.4)
 
 fx_Y29() {
   local c id

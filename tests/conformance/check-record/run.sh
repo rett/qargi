@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Driver of the check-record/2 conformance suite (fixtures-plan.md; README.md here). It runs the fixtures of groups/*.sh against the
+# Driver of the check-record/2 conformance suite (README.md). It runs the fixtures of groups/*.sh against the
 # implementation named by GATE_IMPL, the command prefix that takes the verbs of spec section 13 (for example "qargi gate", or
 # "sh /path/gate.sh"), and prints one line per fixture:
 #   ok ID                 the fixture holds
@@ -9,10 +9,10 @@
 #   result: conformant | result: conformant without sandbox | result: not conformant (N)
 # The exit status is 0 for the first two and 1 for the third; 2 is a usage error or an empty selection. "Without sandbox" is the result
 # when any fixture was skipped for want of the sandbox (a capability skip; any skip in groups Z and T, and in a fixture that runs under a
-# sandbox profile; see ERRATA.md): it does not qualify an implementation to write records that CI accepts.
+# sandbox profile; see README.md, "Skips and the result"): it does not qualify an implementation to write records that CI accepts.
 #
 # usage: run.sh [--group C,D,...] [--only ID[,ID...]] [-j N] [--list] [--selftest]
-#   --group    run the fixtures of these groups (letters of fixtures-plan.md); without it, every group (all groups/*.sh must exist)
+#   --group    run the fixtures of these groups (their letters); without it, every group (all groups/*.sh must exist)
 #   --only     run only these fixtures
 #   -j N       run N fixtures at the same time (default 1)
 #   --list     print the selected fixture ids, one per line, and exit
@@ -173,8 +173,8 @@ drv_selftest() {
   # the hashes of the spec
   printf '# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n' > "$T/checks"
   printf '#!/bin/sh\nexec make test\n' > "$T/run-tests.sh"
-  st_eq "$(sha256_file "$T/checks")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "spec 5: sha256 of the example checks file"
-  st_eq "$(sha256_file "$T/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "spec 5: sha256 of the example pin"
+  st_eq "$(sha256_file "$T/checks")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "statement document, 3.2: sha256 of the example checks file"
+  st_eq "$(sha256_file "$T/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "statement document, 3.2: sha256 of the example pin"
   st_eq "$(digest "$T/checks" "$T/run-tests.sh")" 11c6e27d3ea35e4eedeeac73f8a1c1ba9143a0fde7a0f225b1758182713acb6d "digest.py: the worked digest of spec 5"
   printf 'x\n' > "$T/b.sh"; printf 'y\n' > "$T/a.sh"
   st_eq "$(digest "$T/checks" "$T/b.sh" "$T/a.sh")" "$(digest "$T/checks" "$T/a.sh" "$T/b.sh")" "digest.py: pin order does not matter (D02)"
@@ -427,7 +427,7 @@ EOF
   st_run --only Z03
   st_eq "$(echo "$out" | tail -n 1)" "result: conformant" "need_overlay passes when the probes are forced to pass"
   out=$(env CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL=true CR_FORCE_NS=1 CR_FORCE_OVERLAY=0 bash "$CR_DIR/run.sh" --only Z03 2>&1); rc=$?
-  st_eq "$(echo "$out" | grep -c '^skip Z03: bwrap cannot overlay (probe: forced by CR_FORCE_OVERLAY=0)$')" 1 "need_overlay: the skip line names the probe (R1 erratum)"
+  st_eq "$(echo "$out" | grep -c '^skip Z03: bwrap cannot overlay (probe: forced by CR_FORCE_OVERLAY=0)$')" 1 "need_overlay: the skip line names the probe"
   st_eq "$(echo "$out" | tail -n 1)" "result: conformant without sandbox" "an overlay skip gives conformant without sandbox"
   st_run --only X02
   st_eq "$(echo "$out" | grep -c '^not ok X02:.*reference verifier')" 0 "hooks: a verifier that accepts the records passes the fixture"

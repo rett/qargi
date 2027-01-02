@@ -1,4 +1,4 @@
-# Group M: merge (spec 11.3 and 12, ERRATA.md E6, whose conditions the fixtures name). dev is at D, feat at F, T is the tree of their merge, and M the merge
+# Group M: merge (spec 11.3 and 12). dev is at D, feat at F, T is the tree of their merge, and M the merge
 # commit that the implementation builds, tests and hands to the merger (mergers/).
 # Another commit with the key of M has M's parents too (mkct T D F): another first parent would be another base, and its records invalid.
 # shellcheck shell=bash source=../lib.sh
@@ -47,7 +47,7 @@ m_subjects() {
 m_other() {
   X=$(mkct "$REPO" "$T" 'another commit with the key of the merge' "$D" "$F") && cr_git -C "$REPO" update-ref refs/heads/other "$X" || fail "cannot make the commit"
 }
-# MESSAGE-FILE SECONDS: M, built by the harness from the bytes that ERRATA.md E6 fixes
+# MESSAGE-FILE SECONDS: M, built by the harness from the bytes that spec 12.1 fixes
 m_make() {
   local who="Merge Caller <merge-caller@example.invalid> $2 +0000"
   M=$({ printf 'tree %s\nparent %s\nparent %s\nauthor %s\ncommitter %s\n\n' "$T" "$D" "$F" "$who" "$who"; cat "$1"; } |
@@ -951,7 +951,7 @@ fx_M38() {
   return 0
 }
 
-# pushed, the older pass would be a late root and CI would refuse M for good (condition 9)
+# pushed, the older pass would be a late root and CI would refuse M for good (spec 9.7, rule 2)
 fx_M39() {
   m_setup_k
   mkremote || fail "mkremote failed"
@@ -963,7 +963,7 @@ fx_M39() {
   m_expect_held "$CHECKS"
 }
 
-# the pass names a fail that was deleted from the ref: it is pushed, so that CI sees the gap (condition 9)
+# the pass names a fail that was deleted from the ref: it is pushed, so that CI sees the gap (spec 9.7, rule 2)
 fx_M40() {
   local y t
   m_setup_k
@@ -989,7 +989,7 @@ fx_M40() {
   expect_eq "$(m_ci "$M")" rejected "CI, which sees the gap"
 }
 
-# a fail is always published, also one on another base (condition 9)
+# a fail is always published, also one on another base (spec 9.7, rule 2)
 fx_M41() {
   local port=$FIX_PORT y f
   m_setup_k
@@ -1020,7 +1020,7 @@ fx_M41() {
   cr_git -C "$REM" cat-file -e "$(m_tip):$BK/${f#*/}" || fail "the fail on the other base was not pushed"
 }
 
-# as M39 under another digest: a push takes every record of the tree, so this call's own pass stays too (condition 9)
+# as M39 under another digest: a push takes every record of the tree, so this call's own pass stays too (spec 9.7, rule 2)
 fx_M42() {
   m_setup_k
   mkremote || fail "mkremote failed"
@@ -1034,7 +1034,7 @@ fx_M42() {
   m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
 }
 
-# the push at the end of the gate phase follows the same rule (condition 9)
+# the push at the end of the gate phase follows the same rule (spec 9.7, rule 2)
 fx_M43() {
   local oid p
   m_setup_k
@@ -1057,7 +1057,7 @@ fx_M43() {
   expect_eq "$(m_ci "$M")" accepted "CI after the merge"
 }
 
-# the target has no valid trust set, so CI accepts nothing on it (E4 condition 14)
+# the target has no valid trust set, so CI accepts nothing on it (spec 6.1)
 fx_M44() {
   local tr=$W/trust f
   m_setup
@@ -1075,7 +1075,7 @@ fx_M44() {
   m_expect_no_previews
 }
 
-# the pending record of a killed run on another base: CI counts it as a fail, so all is pushed (condition 9)
+# the pending record of a killed run on another base: CI counts it as a fail, so all is pushed (spec 9.7, rule 2)
 fx_M45() {
   local y dur p; dur=$(cr_dur 30)
   m_setup_k
@@ -1117,7 +1117,7 @@ m_beside() {
   m_expect_refused
 }
 
-# the second one's records stay, but a fail or a pass that names a deleted record goes out (condition 10)
+# the second one's records stay, but a fail or a pass that names a deleted record goes out (spec 9.7, rule 1)
 fx_M46() {
   local y ref own p part
   DUR=$(cr_dur 10)
@@ -1146,7 +1146,7 @@ fx_M46() {
 }
 m_drop_ref() { cr_git -C "$REM" update-ref -d "refs/check-record/2/$T"; }
 
-# CI does not accept M yet, so there is nothing to protect (condition 9)
+# CI does not accept M yet, so there is nothing to protect (spec 9.7, rule 2)
 fx_M47() {
   local y
   m_setup_k
@@ -1163,7 +1163,7 @@ fx_M47() {
   cr_git -C "$REM" cat-file -e "$(m_tip):$D/$(digest "$CHECKS")/none/$PA/0001.pass.json" || fail "the older pass was not pushed"
 }
 
-# `merge` lands only what it tested, also when the branch commit has a pass; the ways by hand end with a commit that CI accepts (condition 6)
+# `merge` lands only what it tested, also when the branch commit has a pass; the ways by hand end with a commit that CI accepts (spec 12.2)
 fx_M48() {
   local n
   m_setup_k
@@ -1198,7 +1198,7 @@ fx_M48() {
   done
 }
 
-# F's pass reaches the ref during the step. Both know an earlier record, so no late root is the reason (condition 10).
+# F's pass reaches the ref during the step. Both know an earlier record, so no late root is the reason (spec 9.7, rule 1).
 fx_M49() {
   local dur y; dur=$(cr_dur 6)
   m_setup_k
@@ -1222,7 +1222,7 @@ fx_M49() {
   expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
 }
 
-# the merge's pending record is on the ref already: its end is pushed, as in O43 (condition 10)
+# the merge's pending record is on the ref already: its end is pushed, as in O43 (spec 9.7, rule 1)
 fx_M50() {
   local dur y k p; dur=$(cr_dur 8)
   m_setup_k
@@ -1247,7 +1247,7 @@ fx_M50() {
   expect_eq "$(m_ci "$k")" accepted "CI on the other commit"
 }
 
-# the ref names F at the second fetch and no longer from fetch N on: `merged` only when CI accepts M (condition 10)
+# the ref names F at the second fetch and no longer from fetch N on: `merged` only when CI accepts M (spec 9.7, rule 1)
 fx_M51() {
   local n y old new
   m_setup_k
@@ -1283,7 +1283,7 @@ SH
   done
 }
 
-# the ways by hand of docs/flow/gate.md for every place where the records can be (condition 6)
+# the ways by hand of docs/flow/gate.md for every place where the records can be (spec 12.2)
 fx_M52() {
   local part c
   m_setup_k
@@ -1352,7 +1352,7 @@ fx_M53() {
   done
 }
 
-# condition 6: the ledger has the pass of the branch commit, the ref names somebody else's merge commit. The refusal must come before any record is pushed.
+# spec 12.2: the ledger has the pass of the branch commit, the ref names somebody else's merge commit. The refusal must come before any record is pushed.
 # An empty commit on the source keeps the tree and the base; one that changes the content, or any on the target, gives a new key.
 fx_M54() {
   local e tip
@@ -1388,7 +1388,7 @@ fx_M54() {
   expect_status 0 merged
 }
 
-# as M38 for F: the check before a landing by hand has to compare the steps, not the digest (condition 6)
+# as M38 for F: the check before a landing by hand has to compare the steps, not the digest (spec 12.2)
 fx_M55() {
   local dg k pa f
   m_setup_k

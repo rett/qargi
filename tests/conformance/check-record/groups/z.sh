@@ -1,4 +1,4 @@
-# Group Z: the sandbox (spec 6.4, ERRATA.md E1, E4 condition 9 and E5 condition 2). The fixtures run on SZ, whose trust set lists the profiles of mkz.
+# Group Z: the sandbox (spec 6.4). The fixtures run on SZ, whose trust set lists the profiles of mkz.
 # A host without namespaces or overlays skips them (need_ns, need_overlay): that is never not ok.
 # shellcheck shell=bash source=../lib.sh
 
@@ -556,7 +556,7 @@ fx_Z29() {
   expect_eq "$(z_state "$FIX_CACHE")" "$before" "the files of \$FIX_CACHE"
 }
 
-# a linked worktree outside the areas that are always hidden (E4 condition 9)
+# a linked worktree outside the areas that are always hidden (spec 6.3)
 fx_Z30() {
   z_setup
   z_open_dir
@@ -566,7 +566,7 @@ fx_Z30() {
   z_passed "a linked worktree hidden ($OPEN)"
 }
 
-# $HOME names another directory in every fixture (E5 condition 2)
+# $HOME names another directory in every fixture (spec 6.4)
 fx_Z31() {
   z_setup
   local home entry

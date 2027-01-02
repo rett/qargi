@@ -145,7 +145,7 @@ fx_X11() {
   x_usage "gc-subjects --force"
 }
 
-fx_X12() {  # a tree with a gitlink, below the top directory (ERRATA.md E4 condition 7)
+fx_X12() {  # a tree with a gitlink, below the top directory (spec 6.1)
   local idx=$W/gitlink.idx tree s refs left MGR
   mkfixrepo
   mkchecks 'a true\n'
@@ -169,7 +169,7 @@ fx_X12() {  # a tree with a gitlink, below the top directory (ERRATA.md E4 condi
   expect_eq "$left" "" "what is left below the private root"
 }
 
-fx_X13() {  # a tree with a .check-record entry and no valid trust set (E4 condition 13)
+fx_X13() {  # a tree with a .check-record entry and no valid trust set (spec 10.3)
   local bad s refs MGR
   mkfixrepo
   mkchecks 'a true\n'

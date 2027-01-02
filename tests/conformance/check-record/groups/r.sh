@@ -402,7 +402,7 @@ r_entry_named() {
   { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_./-]|\\.?\$|\\.[[:space:]])" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
 }
 
-# S2 holds an executable `bash` that exits 0: such an entry of PATH would let the tree supply the shell (E4 condition 9)
+# S2 holds an executable `bash` that exits 0: such an entry of PATH would let the tree supply the shell (spec 6.3)
 fx_R22() {
   local e s2 blob t impl=$GATE_IMPL idx=$W/r22.idx
   mkfixrepo
@@ -436,7 +436,7 @@ fx_R22() {
   expect_status 1 fail
 }
 
-# S2 holds a `cmp` that exits 0: reached through a worktree, the git directory or a link, the failing check would pass (E4 condition 9)
+# S2 holds a `cmp` that exits 0: reached through a worktree, the git directory or a link, the failing check would pass (spec 6.3)
 fx_R23() {
   local e s2 impl=$GATE_IMPL wt=$W/r23-wt
   mkfixrepo
@@ -460,7 +460,7 @@ fx_R23() {
   expect_status 1 fail
 }
 
-# what a step writes into an overlay bind is there for the next step: step a would leave the `cmp` of step b on PATH (E4 condition 9)
+# what a step writes into an overlay bind is there for the next step: step a would leave the `cmp` of step b on PATH (spec 6.3)
 fx_R24() {
   local e bz sz sha dir=$FIX_CACHE/bin impl=$GATE_IMPL
   need_ns
@@ -487,7 +487,7 @@ fx_R24() {
   expect_status 1 fail
 }
 
-# the call runs in a mount namespace whose machine-wide attributes file says `eol=crlf`: the step would find a CR (E5 condition 1)
+# the call runs in a mount namespace whose machine-wide attributes file says `eol=crlf`: the step would find a CR (spec 6.2)
 fx_R25() {
   local sys dir e
   local -a view=()
@@ -509,7 +509,7 @@ fx_R25() {
   expect_status 0 pass
 }
 
-# the working directory holds a git and an ssh-keygen that leave a mark: such an entry is refused before either is looked up (E4 condition 9)
+# the working directory holds a git and an ssh-keygen that leave a mark: such an entry is refused before either is looked up (spec 6.3)
 fx_R26() {
   local e f v impl=$GATE_IMPL
   mkfixrepo
@@ -532,7 +532,7 @@ fx_R26() {
   done
 }
 
-# the entry lies in the private clone of another run, which goes on in the same private root (E4 condition 9)
+# the entry lies in the private clone of another run, which goes on in the same private root (spec 6.3)
 fx_R27() {
   local dur clone impl=$GATE_IMPL
   dur=$(cr_dur 30)

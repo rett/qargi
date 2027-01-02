@@ -826,7 +826,7 @@ fx_O34() {
   done
 }
 
-# a valid set of the base has to list the signer, the env and the profile too; a base with no valid set stops nothing (E4 condition 14)
+# a valid set of the base has to list the signer, the env and the profile too; a base with no valid set stops nothing (spec 6.1)
 fx_O35() {
   local tr=$FX/trust f sha s
   local -a b set_=()
@@ -863,7 +863,7 @@ fx_O35() {
   return 0
 }
 
-# the ref has a record of another commit, whatever its digest; a pass that the ledger has stays the answer (E4 condition 15)
+# the ref has a record of another commit, whatever its digest; a pass that the ledger has stays the answer (spec 9.6)
 fx_O36() {
   local ca x d tip
   o_setup_k
@@ -888,7 +888,7 @@ fx_O36() {
   expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref after the call that has its pass"
 }
 
-# the other commit's record is in the ledger only, and a push would take it along (E4 condition 15)
+# the other commit's record is in the ledger only, and a push would take it along (spec 9.6)
 fx_O37() {
   local x
   o_setup
@@ -905,7 +905,7 @@ fx_O37() {
   expect_status 0 pass
 }
 
-# two runs at once on two commits with one tree and base: the later one keeps its pass, and pushes a fail (E4 condition 16)
+# two runs at once on two commits with one tree and base: the later one keeps its pass, and pushes a fail (spec 9.7)
 fx_O38() {
   local x tip end dur d
   o_setup_k
@@ -943,7 +943,7 @@ o_ci_two() {
   o_ci "$SK" "$BK" "$d"; o_expect_ci "$2"
 }
 
-# the tested commit of an up-to-date branch is part of its merge commit: allowed (E4 condition 15)
+# the tested commit of an up-to-date branch is part of its merge commit: allowed (spec 9.6)
 fx_O39() {
   local d tip before N
   o_setup_k
@@ -965,7 +965,7 @@ fx_O39() {
   o_expect_ci accepted pass
 }
 
-# without an earlier record of the tree N's records are a late root and stay back; with one they are pushed (E4 condition 16)
+# without an earlier record of the tree N's records are a late root and stay back; with one they are pushed (spec 9.7)
 fx_O40() {
   local d tip dur N y part; dur=$(cr_dur 6)
   o_setup_k
@@ -998,7 +998,7 @@ fx_O40() {
   done
 }
 
-# still `refused`: an amended SK, its merge commit, and N in a repository that lacks SK (E4 condition 15)
+# still `refused`: an amended SK, its merge commit, and N in a repository that lacks SK (spec 9.6)
 fx_O41() {
   local d N a m c tip
   o_setup_k
@@ -1046,7 +1046,7 @@ fx_O42() {
   done
 }
 
-# The pending record of SK's run was pushed by another run of its ledger: CI counts it as a fail until its end comes (E4 condition 16).
+# The pending record of SK's run was pushed by another run of its ledger: CI counts it as a fail until its end comes (spec 9.7).
 fx_O43() {
   local d dur N y p
   dur=$(cr_dur 8)

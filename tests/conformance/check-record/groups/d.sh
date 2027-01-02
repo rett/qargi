@@ -17,8 +17,8 @@ fx_D01() {
   mkfixrepo
   mkchecks '# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n'
   printf '#!/bin/sh\nexec make test\n' > "$W/run-tests.sh"
-  expect_eq "$(sha256_file "$CHECKS")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "sha256 of the checks file of spec 5"
-  expect_eq "$(sha256_file "$W/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "sha256 of the pin of spec 5"
+  expect_eq "$(sha256_file "$CHECKS")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "sha256 of the example checks file of the statement document, 3.2"
+  expect_eq "$(sha256_file "$W/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "sha256 of the example pin of the statement document, 3.2"
   gate check --commit "$S1" --checks "$CHECKS" --pin "$W/run-tests.sh"
   expect_status 1 none
   expect_eq "$ST_DIGEST" 11c6e27d3ea35e4eedeeac73f8a1c1ba9143a0fde7a0f225b1758182713acb6d "the digest of the status line"

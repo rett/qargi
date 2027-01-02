@@ -267,7 +267,7 @@ fx_S14() {
   expect_eq "$(rget "$K/0001.pass.json" /runner/signer)" qargi-00000000000000a1 "/runner/signer"
 }
 
-fx_S15() { # ERRATA.md E4 condition 6: the log keeps all output though a step empties it
+fx_S15() { # spec 6.3: the log keeps all output though a step empties it
   local line
   mkfixrepo
   mkchecks 'a echo from-a\nb echo from-b; : > /proc/self/fd/1; truncate -s 0 /proc/self/fd/1 2>/dev/null || true; echo again-b > /dev/stdout\n'
@@ -278,4 +278,24 @@ fx_S15() { # ERRATA.md E4 condition 6: the log keeps all output though a step em
     grep -qx "$line" "$K/0000.log" || fail "the log does not hold '$line': $(cr_tail "$K/0000.log")"
   done
   expect_eq "$(rget "$K/0001.pass.json" /log/sha256)" "$(sha256_file "$K/0000.log")" "/log/sha256"
+}
+
+# a trust set where the order of two lines could decide, or with a line of version 1, is no trust set (spec 9.5 and 10.3)
+fx_S16() {
+  local base s typ blob i
+  local -a bad
+  mkfixrepo
+  mkchecks 'a true\n'
+  read -r typ blob _ < "$KEY.pub" || fail "cannot read k-good.pub"
+  bad=("$(cr_signers_line k-good)\nzeta namespaces=\"check-record/2\" $typ $blob\n"
+    "qargi-00000000000000a1 namespaces=\"check-record/1\" $typ $blob\n"
+    "qargi-00000000000000a1 namespaces=\"check-record/1,check-record/2\" $typ $blob\n"
+    "qargi-00000000000000a1 $typ $blob\n")
+  for i in "${bad[@]}"; do
+    base=$(mkc "$REPO" "$B0" 'another trust set' ".check-record/allowed_signers=$i") && s=$(mkc "$REPO" "$base" 'on it' 'x.txt=x\n') || fail "cannot make the commits"
+    snap_ledger
+    gate run --commit "$s" --checks "$CHECKS"
+    [ "$RC" = 2 ] && [ -z "$WORD" ] || fail "exit $RC, status '${STATUS:--}', wanted 2 and no status line with the signers: $i"
+    expect_ledger_unchanged
+  done
 }
