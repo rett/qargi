@@ -1567,8 +1567,9 @@ class Ledger:
             try:
                 rec = read_record(_read_record_file(path))
             except (OSError, ValueError) as e:
-                raise LedgerError('the record %s cannot be read (%s): a person has to look at the file, and nothing is written while it is there'
-                                  % (ascii(path)[1:-1], ascii(str(e))[1:-1]))
+                raise LedgerError('the record %s cannot be read (%s), and nothing is written until the exact file is back: take it from a copy of the '
+                                  'ledger, or from refs/check-record/2/%s if it was pushed. Do not delete it and do not start a new ledger: that can '
+                                  'lose a fail' % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1]))
             recs.append((rel, rec.obj['ledger_seq'], rec.obj['ledger_prev'], rec.sha))
         head = self.head()
         if head is None:

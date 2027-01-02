@@ -157,7 +157,7 @@ LEDGER/check-record-2/
 
 - A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`. When it was stopped after its last record, that record holds and the message names it. With `--remote` the message also says that the records did not reach the remote, or may not have: the next `run --remote` that writes a record of the same tree pushes them, for example a passing one with another checks file, since a key that has its pass or fail writes nothing.
 - A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledgerSeq` and `ledgerPrev`, with `HEAD` naming the last), and the previous record of its tree (`treePrev`), so a deleted record shows when a later one names it.
-- The gate writes no record while a record file of the ledger, under any key, cannot be read, or a directory of it cannot be listed: what such a file says, and where it stands in the chain, is not known. The word is `invalid`, or `error` for a directory. A person has to look at the file, which the message names. A key that has its verdict keeps answering it.
+- The gate writes no record while a record file of the ledger, under any key, cannot be read, or a directory of it cannot be listed: what such a file says, and where it stands in the chain, is not known. The word is `invalid`, or `error` for a directory. The message names the file. Put the exact file back, from a copy of the ledger, or from `refs/check-record/2/TREE` when its records were pushed: `TREE` is the first directory below `check-record-2`, and the bytes are the same there. Do not delete the file and do not start a new ledger, because either can lose a fail. A directory has to be made readable again. A key that has its verdict keeps answering it.
 - A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
 - `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.
 - `gc-subjects` removes the subject refs `refs/check-record/subject/RUN` of runs that ended. A run keeps its subject reachable under that ref for as long as it runs, so a prune cannot take the objects; a run that died leaves the ref, and `gc-subjects` removes it once the run has an ending record.
@@ -174,12 +174,14 @@ Only the name of the file counts, never what is in it, so a pass or an unfinishe
 A project whose trust set is one of version 1 changes in this order:
 
 1. On every branch that the CI guards, gate and land the removal of the whole `.check-record` entry, with the program and the CI of version 1. Keep a version 1 program until this is done: this version cannot gate on a base with a version 1 set (exit 2).
-2. Change the CI to this version.
+2. Change the CI to this version. When the verifier and the job are files of the guarded branch itself, put their new versions into the commit of step 1: the CI of version 1 still judges that commit, and the next one is judged by the new CI. As a commit of its own between 1 and 3 the change is refused.
 3. On each of these branches, land a commit that adds the three files again, with the line that `qargi gate key` prints now. It cannot be gated; the owner signs it ([the trust set](#the-signing-key-and-the-trust-set)).
+
+After step 3, rebase the open branches that began before it: `qargi gate run` stops on a commit whose first parent has no set or the old one (exit 2), and merging the target into the branch does not change that parent.
 
 Between 1 and 3 no version accepts a record on such a branch, as long as the CI of version 1 is given its `--target`. A project that changed its CI first has to land the removal outside the gate. A CI that stays on version 1 accepts what version 1 says for as long as the target has a set of version 1.
 
-A program of version 1 knows nothing of version 2. It can still run a key that failed here when it is given a trust set with `--trust`, and the record that it writes then blocks the key here for good. The two share no lock: a run of version 1 that starts after `merge` has looked for the last time is not seen.
+A program of version 1 knows nothing of version 2. It can still run a key that failed here when the commit has no `.check-record` entry and it is given a trust set with `--trust`, and the record that it writes then blocks the key here for good. The two share no lock: a run of version 1 that starts after `merge` has looked for the last time is not seen.
 
 ## Record refs
 
