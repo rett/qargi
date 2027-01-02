@@ -465,7 +465,13 @@ done
 run_h() { run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$1" --sandbox none --commit "$M" --remote "$hb"; }
 for d in "$F" "${F%/*}"; do
   if [ "$d" = "$F" ]; then ln -s "$T/hidden.d" "$d"; else rm "$F"; mv "$T/hidden.d" "$F"; mv "$d" "$T/hidden.base"; ln -s "$T/hidden.base" "$d"; fi
-  have=$(recs_of "$T/LH"); run_h "$T/hidden.c"
+  have=$(recs_of "$T/LH")
+  run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/hidden.c" --sandbox none --commit "$M"
+  { [ "$RC" = 1 ] && word error && grep -qF "a link in the place of a directory of records: '$d'" "$T/e" && grep -q 'put the directory itself in the place of the link' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ]; } \
+    && ok "run without --remote beside it (${d##*/}): error, and the place; nothing recorded" || { no "a local run beside a linked fail, ${d##*/} (rc=$RC)"; shown; }
+  run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$M"
+  { [ "$RC" = 0 ] && word pass; } && ok "and a key that has its pass keeps its word" || { no "a pass beside a linked fail (rc=$RC)"; shown; }
+  run_h "$T/hidden.c"
   { [ "$RC" = 1 ] && word error && grep -qF "a link in the place of a directory of records: '$d'" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && ! rrefs "$hb" | grep -q refs/check-record/; } \
     && ok "run --remote beside a fail behind a link (${d##*/}): error, and the place; nothing recorded or pushed" || { no "run --remote beside a linked fail, ${d##*/} (rc=$RC)"; shown; }
 done

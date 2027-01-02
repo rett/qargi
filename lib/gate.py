@@ -756,14 +756,14 @@ class Gate:
         return True
 
     def _look(self, then=None):
-        """Before the first record of a run with --remote: Stop for a directory of the ledger that the push cannot list. -> what THEN gives, or None."""
-        if self.remote is None:
-            return None
+        """Before the first record of a run: Stop for a directory of the ledger that cannot be listed or is a link, since `treePrev` could not name a record
+        there and no push could take it along. -> what THEN gives, or None."""
         try:
             self.ledger.walk(self.key.tree)
             return then and then()
         except OSError as e:
-            raise Stop('error', self.key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
+            raise Stop('error', self.key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed. Make the directory readable, '
+                                           'or put the directory itself in the place of the link' % e)
 
     def _other_commit(self):
         """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the
