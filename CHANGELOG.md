@@ -7,7 +7,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 - With thousands of runs in the registry, `qargi feature verify`, `qargi feature merge`, `qargi local list` and `qargi local clean --orphans` need a few seconds of their own instead of up to a minute. Taking in a run or a review, closing a run and the start hook are faster too.
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
 

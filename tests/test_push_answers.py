@@ -534,6 +534,43 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "set", "demo", "lead.context_window", "null", env=self.member)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def tool(self):
+        tool = os.path.join(self.t, "tool")
+        os.makedirs(os.path.join(tool, "lib"))
+        for name in os.listdir(ROOT):
+            if name not in ("bin", "lib", ".git"):
+                os.symlink(os.path.join(ROOT, name), os.path.join(tool, name))
+        shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(tool, "bin"), symlinks=True)
+        for name in os.listdir(LIB):
+            if name != "attach.py":
+                os.symlink(os.path.join(LIB, name), os.path.join(tool, "lib", name))
+        with open(os.path.join(tool, "lib", "attach.py"), "w") as f:
+            f.write(WRAPPER % os.path.join(LIB, "attach.py"))
+        return os.path.join(tool, "bin", "qargi")
+
+    def repo(self, name):
+        path = os.path.join(self.t, name)
+        subprocess.run(["git", "init", "-q", "-b", "main", path], check=True, env=self.env)
+        with open(os.path.join(path, "README"), "w") as f:
+            f.write("x\n")
+        subprocess.run(["git", "-C", path, "add", "-A"], check=True, env=self.env)
+        subprocess.run(["git", "-C", path, "commit", "-q", "-m", "one"], check=True, env=self.env)
+        return path
+
+    def test_the_catalogue_names_the_code_and_the_verbs_print_it(self):
+        import refusal
+        e = refusal.load(ROOT)["codes"]["push-answer-unapproved"]
+        self.assertEqual((e["class"], e["exit"], e["status"], e["fields"]), ("project-rule", 1, "live", {}))
+        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init", "project new", "project attach"})
+        with open(os.path.join(LIB, "project.sh")) as f:
+            self.assertIn("qargi: push-answer-unapproved:", f.read())
+
+
+class WholeFiles(unittest.TestCase):
+    """The verbs that store a whole answers file: init, attach, new and remove."""
+    setUp, q, write, stored, raw, put, audit, token, tool, repo = (Verbs.setUp, Verbs.q, staticmethod(Verbs.write), Verbs.stored, Verbs.raw, Verbs.put, Verbs.audit,
+                                                                   Verbs.token, Verbs.tool, Verbs.repo)
+
     def test_init_stores_no_wider_file_and_a_narrower_one_with_a_note(self):
         f = os.path.join(self.t, "w.json")
         doc = self.stored()
@@ -569,29 +606,6 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("push answers", r.stdout)
-
-    def tool(self):
-        tool = os.path.join(self.t, "tool")
-        os.makedirs(os.path.join(tool, "lib"))
-        for name in os.listdir(ROOT):
-            if name not in ("bin", "lib", ".git"):
-                os.symlink(os.path.join(ROOT, name), os.path.join(tool, name))
-        shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(tool, "bin"), symlinks=True)
-        for name in os.listdir(LIB):
-            if name != "attach.py":
-                os.symlink(os.path.join(LIB, name), os.path.join(tool, "lib", name))
-        with open(os.path.join(tool, "lib", "attach.py"), "w") as f:
-            f.write(WRAPPER % os.path.join(LIB, "attach.py"))
-        return os.path.join(tool, "bin", "qargi")
-
-    def repo(self, name):
-        path = os.path.join(self.t, name)
-        subprocess.run(["git", "init", "-q", "-b", "main", path], check=True, env=self.env)
-        with open(os.path.join(path, "README"), "w") as f:
-            f.write("x\n")
-        subprocess.run(["git", "-C", path, "add", "-A"], check=True, env=self.env)
-        subprocess.run(["git", "-C", path, "commit", "-q", "-m", "one"], check=True, env=self.env)
-        return path
 
     def test_attach_stores_no_wider_file_and_keeps_a_stored_grant(self):
         qt, repo = self.tool(), self.repo("repo")
@@ -692,14 +706,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('note: the answers narrow the push answers of narrow (lead.push.merge "ask" -> "never")', r.stdout.splitlines())
         self.assertEqual(self.stored(os.path.join(self.t, "c", "projects", "narrow.json"))["lead"]["push"]["merge"], "never")
-
-    def test_the_catalogue_names_the_code_and_the_verbs_print_it(self):
-        import refusal
-        e = refusal.load(ROOT)["codes"]["push-answer-unapproved"]
-        self.assertEqual((e["class"], e["exit"], e["status"], e["fields"]), ("project-rule", 1, "live", {}))
-        self.assertEqual({v for site in e["sites"] for v in site["verbs"]}, {"project set", "project unset", "project init", "project new", "project attach"})
-        with open(os.path.join(LIB, "project.sh")) as f:
-            self.assertIn("qargi: push-answer-unapproved:", f.read())
 
 
 if __name__ == "__main__":

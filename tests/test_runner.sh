@@ -132,26 +132,51 @@ fast | par | 60 | 30 | sh tests/test_a1.sh
 XEOF
 grep -v test_bad "$PH" > "$GR"; sed 's/| 5 | sh tests\/test_bad.sh/| 40 | sh tests\/test_bad.sh | lib\/b.sh/' "$PH" > "$BADP2"
 printf 'lib/b.sh\n' > "$T/bchanged"
-out=$(RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
+out=$(RS -j 1 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
 [ "$rc" = 1 ] && [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_bad.sh " ] && grep -q '^FAILED: sh tests/test_bad.sh$' <<<"$out" && grep -q '^total: [0-9]*s (FAILED)$' <<<"$out" \
   && ok "a failed step of phase 1 ends the run after phase 1 with exit 1: no step of a later phase starts" || no "phase 1 stop rc=$rc: $out"
 grep -qx -- '-- phase 1 failed, so the run stops: not run phase 2 (1 step), phase 3 (2 steps); --keep-going runs every phase' <<<"$out" && grep -qx 'not run, after phase 1 failed: phase 2 (1 step), phase 3 (2 steps)' <<<"$out" \
   && ok "it names the phases it did not start and their steps, at the stop and in the summary" || no "phase 1 stop lines: $out"
 grep -qx 'phases: 1 2 parallel steps budgeted at 30 s or less; 2 1 other step that covers the 1 file of --changed-files; 3 2 other steps, the serial ones last' <<<"$out" && grep -qx -- '-- phase 1 of 3: 2 parallel steps budgeted at 30 s or less' <<<"$out" \
   && ok "the run says what each phase holds (a budget of 30 s is phase 1), and when a phase starts" || no "phases line: $out"
-out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
+out=$(SUITE_SKIPS=$T/ph.skips RS -j 1 --manifest "$PH" --changed-files "$T/bchanged"); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$T/ph.skips")" = "$(printf 'sh tests/test_a2.sh\tnot run: phase 2 was not started (phase 1 failed)\nsh tests/test_a3.sh\tnot run: phase 3 was not started (phase 1 failed)\nsh tests/test_a6.sh\tnot run: phase 3 was not started (phase 1 failed)\nend')" ] \
   && ok "the skip report has a line for each step of a phase not started, then end" || no "phase skips rc=$rc: $(cat "$T/ph.skips") // $out"
 cp "$T/ph.skips" "$T/ph1.skips"; rm -f "$T/ph.skips"
-out=$(SUITE_SKIPS=$T/ph.skips RS -j 2 --manifest "$PH" --changed-files "$T/bchanged" --repeat 2); rc=$?
+out=$(SUITE_SKIPS=$T/ph.skips RS -j 1 --manifest "$PH" --changed-files "$T/bchanged" --repeat 2); rc=$?
 [ "$rc" = 1 ] && [ "$(grep -c '^== sh tests/test_bad.sh' <<<"$out")" = 2 ] && cmp -s "$T/ph.skips" "$T/ph1.skips" \
   && ok "with --repeat 2 the skip report of a stopped run has one line for each step not started, as without it" || no "repeat skips rc=$rc: $(cat "$T/ph.skips") // $out"
 out=$(RS -j 1 --manifest "$PH" --changed-files "$T/bchanged" --keep-going); rc=$?
 [ "$rc" = 1 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_bad.sh sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_a3.sh sh tests/test_a6.sh " ] && ! grep -q 'not run' <<<"$out" \
   && ok "--keep-going runs every phase after the failed one, in phase order (-j 1: the manifest's order within a phase), and exits 1" || no "keep going rc=$rc: $(steps "$out" | tr '\n' ' ') $out"
-out=$(RS -j 2 --manifest "$BADP2" --changed-files "$T/bchanged"); rc=$?
+out=$(RS -j 1 --manifest "$BADP2" --changed-files "$T/bchanged"); rc=$?
 [ "$rc" = 1 ] && [ "$(steps "$out" | head -1)" = "sh tests/test_a1.sh" ] && [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a2.sh sh tests/test_bad.sh " ] && grep -qx -- '-- phase 2 failed, so the run stops: not run phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
   && ok "a failed step of phase 2 ends the run when phase 2 has ended (its other steps run): phase 3 does not start" || no "phase 2 stop rc=$rc: $out"
+# PO: bad (phase 1) ends once a2 (phase 2) has started, and a2 once the run has printed the block of bad
+PO=$T/po; mkdir -p "$PO/tests"; cp tests/run.sh "$PO/tests/"; cp "$S"/tests/test_a[346].sh "$PO/tests/"
+until_there() { printf 'for _ in $(seq 600); do %s && break; sleep 0.05; done\n' "$1"; }
+for end in 1 0; do
+  rm -f "$PO/a2.started"
+  { echo '#!/bin/sh'; until_there "[ -e '$PO/a2.started' ]"; echo "[ -e '$PO/a2.started' ] && exit $end; exit 9"; } > "$PO/tests/test_bad.sh"
+  { echo '#!/bin/sh'; echo ": > '$PO/a2.started'"; until_there "grep -q '^== sh tests/test_bad.sh' '$PO/out'"; } > "$PO/tests/test_a2.sh"
+  cat > "$PO/tests/suite.txt" <<'XEOF'
+full | serial | 60 | 2 | sh tests/test_a6.sh
+full | par | 60 | 40 | sh tests/test_a3.sh
+full | par | 60 | 40 | sh tests/test_a2.sh | lib/b.sh
+full | par | 60 | 39 | sh tests/test_a4.sh | lib/b.sh
+fast | par | 60 | 5 | sh tests/test_bad.sh
+XEOF
+  (cd "$PO" && SUITE_SKIPS=$PO/skips.$end bash tests/run.sh -j 2 --changed-files "$T/bchanged" > "$PO/out" 2>&1); rc=$?; out=$(cat "$PO/out")
+  if [ "$end" = 0 ]; then
+    [ "$rc" = 0 ] && [ "$(steps "$out" | head -1)" = "sh tests/test_bad.sh" ] && [ "$(steps "$out" | wc -l)" = 5 ] && [ "$(steps "$out" | tail -1)" = "sh tests/test_a6.sh" ] && [ "$(cat "$PO/skips.0")" = end ] \
+      && ok "a step of phase 2 takes the free slot while the last step of phase 1 still runs; every step runs, the serial one last" || no "overlap rc=$rc: $out"
+  else
+    [ "$rc" = 1 ] && [ "$(steps "$out" | sort | tr '\n' ' ')" = "sh tests/test_a2.sh sh tests/test_bad.sh " ] && grep -qx -- '-- phase 1 failed, so the run stops: not run phase 2 (1 of 2 steps), phase 3 (2 steps); --keep-going runs every phase' <<<"$out" \
+      && grep -qx 'not run, after phase 1 failed: phase 2 (1 of 2 steps), phase 3 (2 steps)' <<<"$out" && ok "when it fails, the step of phase 2 that had started ends, no other starts, and the run says how many of phase 2 did not run" || no "overlap, failed rc=$rc: $out"
+    [ "$(cat "$PO/skips.1")" = "$(printf 'sh tests/test_a4.sh\tnot run: phase 2 was stopped before it (phase 1 failed)\nsh tests/test_a3.sh\tnot run: phase 3 was not started (phase 1 failed)\nsh tests/test_a6.sh\tnot run: phase 3 was not started (phase 1 failed)\nend')" ] \
+      && ok "and the skip report names each step that did not run" || no "overlap skips: $(cat "$PO/skips.1")"
+  fi
+done
 out=$(RG -j 1 --manifest "$GR"); rc=$?
 [ "$rc" = 0 ] && [ "$(steps "$out" | tr '\n' ' ')" = "sh tests/test_a1.sh sh tests/test_a3.sh sh tests/test_a2.sh sh tests/test_a6.sh " ] && grep -q '; 2 none: no develop or origin/develop to compare the tree with, so the steps that cover the change run in phase 3; 3 3 other steps, the serial ones last$' <<<"$out" \
   && ! grep -q '^-- phase 2' <<<"$out" && ok "with no develop to compare with (no git repository) phase 2 is empty, says so, and its steps run in phase 3" || no "no ref rc=$rc: $out"

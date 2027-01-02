@@ -2,6 +2,10 @@
 # The enabled set of runtimes of a project and its gate: members run on the project's own runtime and on those of models.extra_runtimes.local, each
 # approved with `qargi provider enable PROJECT --runtime NAME`.
 set -u
+PARTS="enable accept"   # accept: the reads warning, and what the owner accepts and acknowledges with qargi provider accept
+PART=${1:-all}
+[[ $# -le 1 && $PART =~ ^[a-z]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_runtime_enable.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -41,6 +45,7 @@ mkproj() { # NAME PROVIDER-JSON [EXTRAS-JSON]: stored answers with a repository 
 CC='{"local":"claude-code","cloud":"claude-platform"}'
 ACC='{"by":"me","at":"2026-11-11T12:00:00Z","reason":"the owner said so"}'
 
+if part enable; then
 # --- project validate of a project without extras is what the fixture holds
 for f in project project-command; do
   out=$({ "$DA" project validate "$SRC/tests/fixtures/runtime-no-extras/$f.json" 2>&1; echo "exit $?"; })
@@ -135,12 +140,16 @@ out=$("$DA" provider reads-warning fakebadreads 2>&1)
 out=$("$DA" provider reads-warning nosuch 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ -z "$out" ]; } && ok "reads-warning of an unknown runtime says nothing" || no "reads-warning nosuch: rc=$rc $out"
 
+fi   # part enable
+
 # --- provider enable|disable PROJECT --runtime NAME: the plan, the token, the approval
-ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
 EN() { (cd "$T" && "$DA" provider enable "$@"); }   # not from inside a run directory: a member run stores no acknowledgement
 tokof_() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$1"; }
 answers_of() { jq -c '.models.extra_runtimes // "none"' "$T/c/projects/$1.json"; }
+# the shipped codex hides /dev, where this test's directory may lie: the fakes hide a directory of the test's
+NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$T"'/hidden-nowhere"]'
 nlines() { local n; n=$(grep -c "provider:$1" "$T/s/audit.log" 2>/dev/null); echo "${n:-0}"; }
+if part enable; then
 mkproj en1 "$CC"
 out=$(EN en1 --runtime fakecx 2>&1); rc=$?
 etok=$(tokof_ "$out")
@@ -311,8 +320,6 @@ out=$("$DA" project validate f1 2>&1); rc=$?
 HOOK='{"input":"json-stdin","tool_pointer":"/event/tool","command_pointer":"/event/args/cmd","cwd_pointer":"/workdir","path_pointers":{"write":["/event/args/target"],"read":["/event/args/target"]},
   "tool_names":{"shell":["run_shell"],"write":["patch_file"],"read":["open_file"]},"deny":{"exit":2,"stream":"stderr"},"allow":{"exit":0}}'
 export PATH=$TOOL/stubs:$PATH   # the stubs are found by name, as a runtime's command is
-# the shipped codex hides /dev, where this test's directory may lie: the fakes hide a directory of the test's
-NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$T"'/hidden-nowhere"]'
 fake_command_runtime "$SRC" "$TOOL" lryes "$(BARRIER yes) | .dispatch.argv[0] = \"lryes\" | $NOHIDE"
 fake_command_runtime "$SRC" "$TOOL" lrno "$(BARRIER no) | .dispatch.argv[0] = \"lrno\" | $NOHIDE"
 fake_command_runtime "$SRC" "$TOOL" lrhk '.dispatch.argv |= map(select(type != "object" or .class != "read-only")) | .dispatch.argv[0] = "lrhk" | .barrier = {kind: "hook", hook: '"$HOOK"'} | '"$NOHIDE"
@@ -417,6 +424,10 @@ out=$("$DA" provider disable pr12 --runtime fakeconf 2>&1); etok=$(tokof_ "$out"
 "$DA" provider disable pr12 --runtime fakeconf --plan "$etok" --approved "ok" >/dev/null 2>&1
 [ "$(answers_of pr12)" = '{"local":[]}' ] && ok "and disabled once it does not" || no "disable after unset: $(answers_of pr12)"
 
+fi   # part enable
+
+if part accept; then
+export PATH=$TOOL/stubs:$PATH
 # --- where a runtime becomes the project's own: the reads warning is printed, no phrase is asked
 W='warning: members on fakecx can read the real ~/.codex (sessions, history, sign-in) and whatever else this account can read: reads are not confined'
 mkdir -p "$T/newparent"
@@ -565,7 +576,6 @@ out=$("$DA" provider reads-ack rd2 claude-code; echo "rc=$?"); [ "$out" = "not-n
 rc=0" ] && ok "reads-ack: not-needed (exit 0) for a runtime of the session" || no "reads-ack claude-code: $out"
 out=$("$DA" provider reads-ack rd2 nosuchcx; echo "rc=$?"); [ "$out" = "unknown
 rc=1" ] && ok "reads-ack: unknown (exit 1) for a runtime that cannot be resolved" || no "reads-ack nosuch: $out"
-# the fakes hide a directory of the test's own
 fake_command_runtime "$SRC" "$TOOL" rdcx "$NOHIDE"
 fake_command_runtime "$SRC" "$TOOL" rdconf ".dispatch.reads = {\"confined\": true, \"exposes\": [], \"note\": \"nothing\"} | $NOHIDE"
 for r in rdcx rdconf; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$r-members/auth.json"; done
@@ -593,5 +603,6 @@ mkproj rdq '{"local":"rdconf","cloud":"claude-platform"}'
 accept_unboxed rdq rdconf
 out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --done true --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
+fi   # part accept
 
 exit $fail
