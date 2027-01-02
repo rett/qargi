@@ -4,19 +4,14 @@
  "goal": "Shorten the quick test run without dropping a test",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2027-01-02T02:42:02Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2027-01-02T02:43:28Z",
- "finished_at": null,
+ "finished_at": "2027-01-02T03:11:29Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 2,
- "updated_at": "2027-01-02T02:43:28Z",
+ "rev": 3,
+ "updated_at": "2027-01-02T03:11:29Z",
  "feature": "quick-run",
  "project": "qargi"
 }
