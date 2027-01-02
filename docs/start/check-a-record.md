@@ -186,7 +186,7 @@ ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/2 -s "
 
 ```text
 ok 0000.pending.json
-invalid 0001.pass.json: step test is pass but its exit is not 0, it has a reason, or it has no seconds; a pass record has a step that is not pass with exit 0
+invalid 0001.pass.json: the step test passed, and exit is not 0, seconds is missing or a reason is there
 verdict invalid
 the verifier exits with status 1
 ssh-keygen refuses the signature too
