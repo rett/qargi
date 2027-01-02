@@ -123,7 +123,7 @@ steps: a run selects the same steps as before, so a green run runs the same step
 the same. A step's phase follows its budget in `tests/suite.txt`, not its recorded duration, so the phases are the same with and without
 `--durations`; a step that grew slower is warned about as over budget, and moves when its budget is re-recorded.
 
-Tiers: `fast` is a quick run (about 8 minutes); `full` steps run only in the whole run, or when `--changed-from` matches what they cover. What decides about approvals, finishing, gates, the guard, signing, the sandbox and the secret scan always has a part in `fast`. `-j N` sets how many
+Tiers: `fast` is a quick run (about 8 minutes); `full` steps run only in the whole run, or when `--changed-from` matches what they cover. What decides about approvals, finishing, gates, the guard, signing, the sandbox and the secret scan always has a part in `fast`; `tests/test_ci.py` fails when no `fast` step is left for one of them. `-j N` sets how many
 steps run at once (default: the CPUs); the verdict is the same at every `-j`, and `-j 1` is the serial run. A step marked `serial` runs
 alone after the others. A shard is one of K parts of the selected steps, dealt longest first to the least loaded part by the recorded
 duration of a step (`--durations FILE`) or else its budget. Within a phase the steps start longest first, by the durations of `--durations` or else of
