@@ -36,6 +36,6 @@ what you saw
   ~/.cache/qargi-try/1/log)
 
 next
-  check that record without qargi     qargi try --verify-lines   prints the three commands
+  check that record without qargi     qargi try --verify-lines   prints the five commands
   use qargi on your own repository    cd your-repository && qargi setup
   remove everything this made         qargi try --clean

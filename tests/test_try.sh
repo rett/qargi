@@ -88,7 +88,7 @@ W=$C/2; g() { git -C "$W/repo" "$@"; }
 tree() { git -C "$W/repo" rev-parse "$1^{tree}"; }
 recs() { find "$W/records" -name "*.$1.json"; }
 checked() { jq -r .result "$W/home/state/task-checks/$(tree "$1")"/*.json; }
-{ [ "$(checked agent/sub-1)" = fail ] && [ "$(checked agent/sub-2)" = pass ] && [ -z "$(recs fail)" ] && [ "$(recs pass | wc -l)" = 1 ] && [ "$(jq -r .key.tree "$(recs pass)")" = "$(tree agent/sub-2)" ]; } \
+{ [ "$(checked agent/sub-1)" = fail ] && [ "$(checked agent/sub-2)" = pass ] && [ -z "$(recs fail)" ] && [ "$(recs pass | wc -l)" = 1 ] && [ "$(jq -r '.payload | @base64d | fromjson | .predicate.key.tree' "$(recs pass)")" = "$(tree agent/sub-2)" ]; } \
   && ok "the task check failed attempt 1 and passed attempt 2, and one signed pass record is for the tree of attempt 2" || no "records: $(recs '*')"
 { [ "$(tree main)" = "$(tree agent/sub-2)" ] && [ "$(tree main)" != "$(tree agent/sub-1)" ] && ! g merge-base --is-ancestor agent/sub-1 main && [ -z "$(g status --porcelain)" ]; } \
   && ok "main holds attempt 2 and not attempt 1, and the checkout is clean" || no "main: $(g log --oneline --graph --all)"
@@ -101,8 +101,8 @@ grep -q '"verb":"project:attach".*"approved":"qargi try: throwaway project"' "$W
 out=$("$DA" try --commands 2>&1)
 { [ "$(grep -cE '^[0-9]+  qargi ' <<<"$out")" = 16 ] && [ "$(grep -cE '^[0-9]+  ' <<<"$out")" = "$(find "$W/log" -name '[0-9]*.txt' | wc -l)" ]; } && ok "--commands lists the 16 commands of qargi among all it ran, one log each" || no "--commands: $out"
 out=$("$DA" try --verify-lines); rc=$?
-{ [ $rc = 0 ] && [ "$(grep -vc "^#" <<<"$out")" = 3 ] && grep -q "^# .*no --trust DIR" <<<"$out" && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/1" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
-  && ok "--verify-lines prints three commands, which verify the record, and says whose lists they trust" || no "--verify-lines: rc=$rc $out ${got:-}"
+{ [ $rc = 0 ] && [ "$(grep -vc "^#" <<<"$out")" = 5 ] && grep -q "^# .*no --trust DIR" <<<"$out" && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/2" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
+  && ok "--verify-lines prints five commands, which verify the record, and says whose lists they trust" || no "--verify-lines: rc=$rc $out ${got:-}"
 same "a first task with every variable set and a link at its first name"
 
 # --- an outcome other than the expected one is no first task
