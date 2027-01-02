@@ -833,7 +833,8 @@ class Gate:
                 line for line in res.lines() if not line.startswith('ok '))[:2000]))
         if res.verdict == 'fail':
             if any(r.valid and r.result == 'fail' for r in res.records):
-                self.pushable = True  # the push of the run that wrote it can have failed, and no later run of the key writes a record
+                # the push of the run that wrote it can have failed, and no later run of the key writes a record
+                self.pushable = self.fetched is not None and any(r.sha not in self.fetched.mirror.records for r in res.records)
                 raise Stop('fail', key, 'this key has a fail record: a fail is final; a change to the tree (or another base) is needed')
             return self._interrupted(res.last)
         if res.verdict != 'none':

@@ -677,6 +677,11 @@ unlink "$lk"; have=$(recs_of "$T/LS14"); run rgate "$T/LS14" --checks "$T/late.c
 was=$(rtip "$DB"); run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && [ "$(rtip "$DB")" = "$was" ] && ! grep -q 'pushed' "$T/e"; } && ok "and a further one pushes nothing" || { no "a fail that the remote has (rc=$RC)"; shown; }
 
+nb=$(g commit-tree "$B0^{tree}" -p "$B0" -m 'another base'); nc=$(g commit-tree "$TREE_S1" -p "$nb" -m 'the same content on it')
+run gate run --repo "$R" --ledger "$T/LS14" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$nc" --sandbox none --checks "$T/pass"; [ "$RC" = 0 ] || { no "(setup) a local pass on another base (rc=$RC)"; shown; }
+run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && [ "$(rtip "$DB")" = "$was" ]; } && ok "nor when the ledger has a new record of the same content on another base" || { no "a fail that the remote has took another base along (rc=$RC)"; shown; }
+
 # the directory of the tree goes away between the last record and the push
 run python3 -I -c 'import os, sys
 sys.path.insert(0, sys.argv[1])
