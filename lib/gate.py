@@ -787,13 +787,20 @@ class Gate:
         if res.verdict == 'fail':
             if any(r.valid and r.result == 'fail' for r in res.records):
                 raise Stop('fail', key, 'this key has a fail record: a fail is final; a change to the tree (or another base) is needed')
-            return self._interrupted(res.last)
-        if res.verdict != 'none':
+        elif res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
-        if self.remote is not None and self.guard is None:
-            why = self._other_commit()
-            if why:
-                raise Stop('refused', key, why)
+        why = None
+        if self.remote is not None:
+            try:
+                self.ledger.walk(key.tree)  # before any record: a final fail that the push then refuses is not pushed by the same call made again
+                if res.verdict == 'none' and self.guard is None:
+                    why = self._other_commit()
+            except OSError as e:
+                raise Stop('error', key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
+        if res.verdict == 'fail':
+            return self._interrupted(res.last)
+        if why:
+            raise Stop('refused', key, why)
         last = max(res.records, key=lambda r: r.seq) if res.records else None
         seq, prev = (0, None) if last is None else (last.seq + 1, last.sha)
         self.before = {r.name for r in res.records}

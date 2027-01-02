@@ -537,6 +537,20 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 
 LD_REL=state/$LDIR
 stray_seat() { rm -rf "$1"; cp -a "$A/s" "$1"; }
+ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger directory PLACE was replaced, by COMMAND
+  stray_seat "$T/s-gone"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
+  run SA env QARGI_STATE="$T/s-gone" "$DA" lead state export --out "$X/gone" --project app; rc=$?
+  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  run SA env QARGI_STATE="$T/s-gone" "$DA" lead move-check --project app --json; rc=$?
+  [ "$rc" = 1 ] && jq -e --arg w "state/$2 cannot be listed ($3)" '.lost | map(select(.kind == "ledger" and (.what | startswith($w)))) | length == 1' "$T/o" >/dev/null \
+    && ok "move-check names it too: the ledger at $2 is $1" || no "move-check of a ledger at $2 that is $1: rc=$rc $(cat "$T/o" "$T/e")"
+  rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
+}
+ledger_gone 'a link to a directory' "${LDIR%/*/*/*}" 'a link' ln -s "$T/gone.d"
+for d in check-records "${LDIR%/*/*/*/*}" "${LDIR%/*/*/*}" "$LDIR"; do
+  ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
+  [ "$(id -u)" = 0 ] || ledger_gone 'not listable' "$d" 'Permission denied' mkdir -m 000
+done
 stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
 run SA env QARGI_STATE="$T/s-stray" "$DA" lead state export --out "$X/stray" --project app; rc=$?
 MS=$X/stray/manifest.json

@@ -33,7 +33,7 @@ member `lead move-check`, which only reads.
 | `ref` | any other ref (a record ref, say) the remote does not hold at that commit; a bundle carries only branches and pending release refs |
 | `remote` | a remote-tracking ref the remote has moved since the last fetch, or a remote that cannot be asked (the remote is asked with `git ls-remote`) |
 | `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
-| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`) |
+| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`), or a directory of the ledger that cannot be listed, is a link to nothing, or is a link below `check-record-1` |
 
 A record or request counts for the project when its name is the project's name, a hyphen and a version as `qargi release` takes it
 (`MAJOR.MINOR.PATCH`): those of a project whose name continues after a hyphen (`app-web` for `app`) are not the project's.
@@ -45,7 +45,9 @@ the secret-scan allowlists and the check-record trust set, the instance and agen
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
 stray log never takes the honest ledger around it out of a bundle. An export is not refused while something would be lost; it says so in one
-line on standard error. The one exception is `finish`: a merge may land at origin while its record is under way, so the export is refused (`finish-request-waits`).
+line on standard error. There are two exceptions. With `finish`, a merge may land at origin while its record is under way, so the export is refused (`finish-request-waits`).
+With a directory of the gate's ledger that cannot be listed, is a link to nothing, or is a link below `check-record-1`, the export stops and names it:
+a bundle copies nothing behind a link, and a fail recorded there would be unknown on the new seat.
 
 ## The bundle
 
