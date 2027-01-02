@@ -917,7 +917,7 @@ class Export:
         hidden = ledger_hidden(state)
         if hidden:
             raise LedgerStop("%s %s: what qargi gate recorded there, a fail too, would be unknown on the new seat" % hidden,
-                             "Bring back the directory itself, with what it holds")
+                             "Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link")
         strays = dict(ledger_strays(state))
         by_path = {os.path.join(state, w[len("state/"):]): w for w in strays}
 

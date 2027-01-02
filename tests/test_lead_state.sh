@@ -542,13 +542,13 @@ move_stops() {  # STATE WHAT NEXT: move-check names what stops the export
     || no "move-check of a ledger that stops the export ($2): rc=$rc $(cat "$T/o" "$T/e")"
 }
 ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger directory PLACE was replaced, by COMMAND
-  stray_seat "$T/s-gone"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
+  stray_seat "$T/s-gone"; mkdir -p "$T/s-gone/check-records/check-record-1"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
   run SA env QARGI_STATE="$T/s-gone" "$DA" lead state export --out "$X/gone" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Bring back the directory itself' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
-  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Bring back the directory itself'
+  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Do not delete it: make it readable, or put the directory itself, with what it holds, in the place of the link'
   rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
 }
-for d in check-records "${LDIR%/*/*/*/*}"; do
+for d in check-records "${LDIR%/*/*/*/*}" check-records/check-record-1; do
   ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
   [ "$(id -u)" = 0 ] || ledger_gone 'not listable' "$d" 'Permission denied' mkdir -m 000
 done
@@ -632,7 +632,6 @@ old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, t
 d1=$(dirname "$OLD")
 if [ "$(id -u)" != 0 ]; then
   old_stops "a directory of version 1 that cannot be listed" "$d1" 'cannot be listed (Permission denied)' 'chmod 000 "${o%/*}"'
-  old_stops "the whole ledger of version 1 cannot be listed" check-records/check-record-1 'cannot be listed (Permission denied)' 'chmod 000 check-records/check-record-1'
   old_stops "a record of version 1 that cannot be read" "$OLD/0001.fail.json" 'cannot go along (cannot be read (Permission denied))' 'chmod 000 "$o/0001.fail.json"'
 fi
 old_stops "a record of version 1 that is a link" "$OLD/0001.fail.json" 'is a symbolic link' 'mv "$o/0001.fail.json" real; ln -s "$PWD/real" "$o/0001.fail.json"'
