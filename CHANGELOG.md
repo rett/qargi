@@ -6,7 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Action for everyone who uses `qargi gate`:** its test records have a new form, `check-record/2`, and this version does not read the old one (`docs/flow/gate.md`, Records of version 1). A trust set of version 1 makes the gate stop (exit 2). Change each branch that your CI guards in this order:
+  1. With the qargi you have now, gate and land the removal of `.check-record`.
+  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`.
+  3. Land a commit that adds `.check-record` again, with the line `qargi gate key` prints now. The owner signs that commit; it cannot be gated.
+  - Content that has an old record, also a pass, is refused on the same base and env. Change the content or the base.
+  - Keep `check-record-1` beside the new ledger wherever you copy or move it: it holds the old fails.
+  - Scripts find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
+
 ### Changed
+- The records of `qargi gate` are in-toto statements in signed DSSE envelopes, so other tools can read them and check the signature. The gate also writes nothing while its ledger holds a record it cannot read, and its message names the file. `qargi try --verify-lines` prints five commands for the new form.
 - Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 - With thousands of runs in the registry, `qargi feature verify`, `qargi feature merge`, `qargi local list` and `qargi local clean --orphans` need a few seconds of their own instead of up to a minute. Taking in a run or a review, closing a run and the start hook are faster too.
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
