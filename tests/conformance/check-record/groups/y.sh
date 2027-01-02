@@ -399,7 +399,7 @@ fx_Y23() {
   y_bootstrap "$c"
   y_expect rejected
   y_policy "$c"
-  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit carries no single commit signature' "$Y_OUT" ||
+  [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 3: the commit does not carry exactly one commit signature' "$Y_OUT" ||
     fail "the policy did not read the commit's own bytes (exit $Y_RC): $(cr_tail "$Y_OUT")"
   cr_git -C "$REPO" replace -d "$c" >/dev/null || fail "cannot remove the replacement ref"
   cr_git -C "$REPO" update-ref refs/heads/boot "$s" || fail "cannot make the ref boot"
@@ -466,7 +466,7 @@ fx_Y26() {
   y_pinned "$c"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 2: ' "$Y_OUT" || fail "a pinned commit that changes more: not rejected at item 2 (exit $Y_RC): $(cr_tail "$Y_OUT")"
   y_pinned "$e"
-  { [ "$Y_RC" = 1 ] && [ "$(wc -l < "$Y_OUT")" = 1 ] && grep -qF "A 'x\\n::error::forged')" "$Y_OUT" && ! grep -q '^::' "$Y_OUT"; } ||
+  { [ "$Y_RC" = 1 ] && [ "$(wc -l < "$Y_OUT")" = 1 ] && grep -qF "adds 'x\\n::error::forged'," "$Y_OUT" && ! grep -q '^::' "$Y_OUT"; } ||
     fail "a path name with a newline: not rejected at item 2 on one line with the name escaped (exit $Y_RC): $(cr_tail "$Y_OUT")"
   y_pinned "$d"
   [ "$Y_RC" = 1 ] && grep -q '^bootstrap rejected: item 1: ' "$Y_OUT" || fail "a pinned commit on a trust set: not rejected at item 1 (exit $Y_RC): $(cr_tail "$Y_OUT")"
@@ -561,7 +561,7 @@ fx_Y31() {
   [ "$(cr_git -C "$REPO" diff-tree -r --name-only "$r1" "$g" | grep -c '^sub$')" = 0 ] || fail "the setup does not hide the submodule from a plain comparison"
   y_bootstrap "$g"
   y_expect rejected
-  grep -q "^bootstrap rejected: item 2: .*A 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
+  grep -q "^bootstrap rejected: item 2: .*not as an ordinary file, 'sub'" "$Y_OUT" || fail "item 2 does not name the submodule: $(cr_tail "$Y_OUT")"
   y_policy "$g"
   y_expect rejected
   y_pins "$g"
