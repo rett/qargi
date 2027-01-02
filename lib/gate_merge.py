@@ -376,7 +376,7 @@ class Merge:
         if self.passed or g.last_written in ('pass', 'aborted'):
             way = 'the same call again pushes them'
         elif g.last_written:
-            way = 'the next `qargi gate run --remote` that writes a record of this tree pushes them'
+            way = '`qargi gate run --remote` on the merge commit %s pushes them' % g.commit
         else:
             way = '`qargi gate run --remote` on the merge commit %s writes the fail of the stopped run and pushes them' % g.commit
         return '. Records of this tree may be missing on %s: %s' % (g.remote, way)

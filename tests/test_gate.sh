@@ -663,6 +663,14 @@ have=$(recs_of "$T/LS14"); ln -s "$T/LS14.d" "$lk"; run rgate "$T/LS14" --checks
 run rgate "$T/LS14" --checks "$T/pass" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && [ "$(onref fail)" = 1 ]; } && ok "without the link the same call writes the fail and pushes it" || { no "the killed run without the link (rc=$RC)"; shown; }
 
+printf 'late ln -s "%s" "%s"; false\n' "$T/LS14.d" "$lk" > "$T/late.c"
+run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && grep -qF "'$lk'" "$T/e" && [ "$(onref fail)" = 1 ]; } && ok "a link that appears during the steps: the fail is written, and the message names the link that stops the push" || { no "a link during the steps (rc=$RC)"; shown; }
+unlink "$lk"; have=$(recs_of "$T/LS14"); run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && [ "$(recs_of "$T/LS14")" = "$have" ] && [ "$(onref fail)" = 2 ]; } && ok "without the link the same call pushes that fail and runs nothing" || { no "the push of an earlier fail (rc=$RC)"; shown; }
+was=$(rtip "$DB"); run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && [ "$(rtip "$DB")" = "$was" ] && ! grep -q 'pushed' "$T/e"; } && ok "and a further one pushes nothing" || { no "a fail that the remote has (rc=$RC)"; shown; }
+
 g update-ref refs/heads/tgts "$S1"
 sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
 stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"

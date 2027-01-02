@@ -694,7 +694,7 @@ class Gate:
                                               'run is over' if self.pending_written else ''))
             word = 'error'
         self._finish()
-        # step 15: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word. A merge
+        # step 15: the push, after the run's last record (final, interrupted fail or aborted) or for an earlier fail; its outcome never changes the word. A merge
         # pushes its pass itself, since the landing depends on that push.
         if self.remote is not None and self.pushable and not (self.verb == 'merge' and word == 'pass'):
             res = self.push_records()
@@ -824,6 +824,7 @@ class Gate:
                 line for line in res.lines() if not line.startswith('ok '))[:2000]))
         if res.verdict == 'fail':
             if any(r.valid and r.result == 'fail' for r in res.records):
+                self.pushable = True  # the push of the run that wrote it can have failed, and no later run of the key writes a record
                 raise Stop('fail', key, 'this key has a fail record: a fail is final; a change to the tree (or another base) is needed')
             return self._interrupted(res.last)
         if res.verdict != 'none':
@@ -1164,9 +1165,9 @@ def unpushed(g):
     """What a run that a signal stopped says of the push of its last record, with --remote."""
     if g.remote is None or g.push == 'done':
         return ''
-    return '. The records of this tree %s to %s: the next run --remote that writes a record of this tree pushes them, for example %s' \
-           % ('may not have been pushed' if g.push else 'were not pushed', g.remote,
-              'the same call again' if g.last_written == 'aborted' else 'a passing one with another checks file')
+    return '. The records of this tree %s to %s: %s' % (
+        'may not have been pushed' if g.push else 'were not pushed', g.remote, 'the same call again pushes them' if g.last_written != 'pass' else
+        'the next run --remote that writes a record of this tree pushes them, for example a passing one with another checks file')
 
 
 def verb_run(o):
