@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
 
 ### Fixed
+- `qargi gate merge` no longer lands a commit when it cannot look into the directory of another checks file for the same merge: a fail there was passed over without a word. It now ends with `error` or `refused` and names the directory.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it. `qargi lead state export` names the texts it leaves behind.
 - An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes, except that of a module which changes or goes before the next install has ended.
 - The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and the wrapped text of its explanation of that sandbox fits 80 columns.

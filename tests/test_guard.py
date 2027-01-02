@@ -146,7 +146,7 @@ def in_parallel(fn, items, workers=8):
         return [fn(item) for item in items]
     _FORKED[0] = fn
     try:
-        with multiprocessing.get_context("fork").Pool(max(1, min(workers, len(items), os.cpu_count() or 1))) as pool:
+        with multiprocessing.get_context("fork").Pool(max(1, min(workers, len(items), len(os.sched_getaffinity(0))))) as pool:
             return pool.map(_in_worker, items, chunksize=1)
     finally:
         _FORKED[0] = None
