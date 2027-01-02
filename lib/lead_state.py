@@ -726,6 +726,22 @@ def ledger_strays(state):
     return sorted(out)
 
 
+def ledger_hidden(state):
+    """(what, why) when the gate's ledger below the state directory, or a directory in it, cannot be listed, else None. A link to nothing, such as a
+    disk that is not mounted, is not a seat without a ledger."""
+    dirs = [os.path.join(state, "check-records")]
+    for d in dirs:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError as e:
+            if os.path.islink(d) or not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+                return "state/" + clean(os.path.relpath(d, state)), "cannot be listed (%s)" % ("a link to nothing" if os.path.islink(d) else e.strerror or e)
+            continue
+        if d == dirs[0]:
+            dirs += [os.path.join(d, n) for n in names if n.startswith("check-record-")]
+    return None
+
+
 def ledger_audit(CR, files):
     """[why] of every break in the chain of the whole ledger [(entry, bytes)] (spec 11.5), as lib/check_record.py audit finds them, read from the
     bytes in hand: every ledger_seq is unique and they run from 0 to HEAD's with no gap, every ledger_prev names the record one lower, and HEAD
@@ -987,6 +1003,9 @@ class Export:
         if ledger and os.path.abspath(ledger) != os.path.join(state, "check-records"):
             self.left_out("the ledger of qargi gate named by GATE_LEDGER", "outside the state directory: copy it with the ledger's own means (qargi lead move-check names it)")
         else:
+            hidden = ledger_hidden(state)
+            if hidden:
+                raise Fail("%s %s: what qargi gate recorded there, a fail too, would be unknown on the new seat. The bundle is not made" % hidden)
             strays = dict(ledger_strays(state))
             by_path = {os.path.join(state, w[len("state/"):]): w for w in strays}
 

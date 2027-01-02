@@ -23,6 +23,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
 
 ### Fixed
+- `qargi lead state export` stops when the ledger of `qargi gate` is a link to nothing, such as a disk that is not mounted, or cannot be listed. It made a bundle without the ledger and did not say so.
 - `qargi gate merge` no longer lands a commit when it cannot look into the directory of another checks file for the same merge: a fail there was passed over without a word. It now ends with `error` or `refused` and names the directory.
 - `qargi gate check` ends with a status line (`error`) when the directory of the records cannot be listed, and `qargi gate run` names the failed step also when its record cannot be written.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it. `qargi lead state export` names the texts it leaves behind.
