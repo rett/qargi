@@ -599,6 +599,33 @@ run SA env QARGI_STATE="$T/s-oldx" "$DA" lead state export --out "$X/oldx" --pro
 fresh_seat oldx; CHECK_RECORD_TRUST=$T/trust imp SX "$X/oldx" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ -f "$S_/s/$OLDX/0001.fail.json" ] && ok "import: a file of version 1 under any name of a digest comes in, as the gate counts it" || no "version 1, another digest: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
 
+hid=$(dirname "$OLD")/.hid
+stray_seat "$T/s-hid"; mkdir -p "$T/s-hid/$hid"; echo 'a fail of version 1' > "$T/s-hid/$hid/0001.fail.json"; : > "$T/s-hid/$hid/.part"
+run SA env QARGI_STATE="$T/s-hid" "$DA" lead state export --out "$X/hid" --project app
+fresh_seat hid; CHECK_RECORD_TRUST=$T/trust imp SX "$X/hid" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$hid/0001.fail.json" ] && [ ! -e "$X/hid/records/$hid/.part" ] && ok "a record of version 1 under an env whose name starts with a dot goes along" \
+  || no "version 1, a dot env: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, the key directory of a record of version 1, and the export stops there
+  stray_seat "$T/s-stop"; mkdir -p "$T/s-stop/$OLD"; echo 'a fail of version 1' > "$T/s-stop/$OLD/0001.fail.json"
+  (cd "$T/s-stop" && o=$OLD bash -c "$4") || no "(setup) $1"
+  run SA env QARGI_STATE="$T/s-stop" "$DA" lead state export --out "$X/stop" --project app; rc=$?
+  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
+  chmod -R u+rwx "$T/s-stop"; rm -rf "$X/stop"
+}
+d1=$(dirname "$OLD")
+if [ "$(id -u)" != 0 ]; then
+  old_stops "a directory of version 1 that cannot be listed" "$d1" 'cannot be listed (Permission denied)' 'chmod 000 "${o%/*}"'
+  old_stops "the whole ledger of version 1 cannot be listed" check-records/check-record-1 'cannot be listed (Permission denied)' 'chmod 000 check-records/check-record-1'
+  old_stops "a record of version 1 that cannot be read" "$OLD/0001.fail.json" 'cannot go along (cannot be read (Permission denied))' 'chmod 000 "$o/0001.fail.json"'
+fi
+old_stops "a record of version 1 that is a link" "$OLD/0001.fail.json" 'is a symbolic link' 'mv "$o/0001.fail.json" real; ln -s "$PWD/real" "$o/0001.fail.json"'
+old_stops "a directory of version 1 that is a link" "$d1-l" 'is a symbolic link' 'ln -s "$PWD/${o%/*}" "${o%/*}-l"'
+old_stops "a directory of version 1 that is a link to nothing" "$d1-l" 'is a symbolic link' 'ln -s nowhere "${o%/*}-l"'
+old_stops "a ledger of version 1 that is a link" check-records/check-record-1 'is a symbolic link' 'mv check-records/check-record-1 real; ln -s ../real check-records/check-record-1'
+old_stops "a record of version 1 that is too large" "$OLD/0001.fail.json" 'cannot go along (larger than 67108864 bytes)' 'truncate -s 67108865 "$o/0001.fail.json"'
+old_stops "a directory with the name of a record of version 1" "$OLD/0002.pass.json" 'is not a regular file' 'mkdir "$o/0002.pass.json"'
+old_stops "a place of version 1 that no bundle takes" "$d1\\x/none/0001.fail.json" 'cannot go along (no bundle takes this name)' 'mkdir -p "${o%/*}\\x/none"; cp "$o/0001.fail.json" "${o%/*}\\x/none/"'
+
 mkdir -p "$T/audit"
 l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
 import os, sys, tempfile

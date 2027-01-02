@@ -853,6 +853,41 @@ class Export:
                 if len(self.entries) > ENTRIES_MAX:
                     raise Fail("more than %d files to export: the bundle is not made" % ENTRIES_MAX)
 
+    def add_old_ledger(self, top):
+        """The files of version 1 (OLD_LEDGER_TOP). Fail for a record that cannot go along or a directory that could hide one: the new seat could not
+        know of it, and its gate would pass the key."""
+        CR = load_lib("check_record")
+
+        def stop(path, why):
+            raise Fail("%s %s: qargi gate refuses a key for a record of version 1 there, and the new seat would not know of it. The bundle is not made"
+                       % (clean(OLD_LEDGER_TOP + os.path.relpath(path, top)).removesuffix("/.")[:400], why))
+
+        def unlisted(e):
+            if e.filename != top or not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+                stop(e.filename, "cannot be listed (%s)" % (e.strerror or e))
+        if os.path.islink(top):
+            stop(top, "is a symbolic link")
+        for d, dirs, files in os.walk(top, onerror=unlisted):
+            in_key = os.path.relpath(d, top).count(os.sep) == 3
+            dirs.sort()
+            for n in dirs + sorted(files):
+                p = os.path.join(d, n)
+                record = in_key and CR.REC_NAME_RE.fullmatch(n)
+                if os.path.islink(p) and (record or not in_key):
+                    stop(p, "is a symbolic link")
+                if n in dirs:
+                    if record:
+                        stop(p, "is not a regular file")
+                    continue
+                if n.startswith(".") or n in LEDGER_LOCKS:
+                    continue
+                entries, left = len(self.entries), len(self.left)
+                self.add("checks", OLD_LEDGER_TOP + os.path.relpath(p, top), p)
+                if record and len(self.entries) == entries:
+                    stop(p, "cannot go along (%s)" % (self.left[-1]["why"] if len(self.left) > left else "no bundle takes this name"))
+                if len(self.entries) > ENTRIES_MAX:
+                    raise Fail("more than %d files to export: the bundle is not made" % ENTRIES_MAX)
+
     def unportable(self, key, path):
         refuse("lead-state-unportable", [("verb", self.verb), ("answer", clean(key)[:200] or "(top)"), ("path", clean(path)[:200] or "?")], self.verb, self.a.project)
 
@@ -962,7 +997,7 @@ class Export:
                     return True
                 return n.startswith(".") or (not is_dir and n in LEDGER_LOCKS)
             self.add_tree("checks", os.path.join(state, "check-records", "check-record-2"), "state/check-records/check-record-2", ledger_skip)
-            self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), OLD_LEDGER_TOP.rstrip("/"), ledger_skip)
+            self.add_old_ledger(os.path.join(state, "check-records", "check-record-1"))
         self.memory()
         for what, why in not_carried(conf, state, P):
             self.left_out(what, why)

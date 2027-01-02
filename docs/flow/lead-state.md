@@ -213,7 +213,9 @@ Before anything is written, the plan checks:
 - the files of version 1 beside the ledger (`check-records/check-record-1`, see [Records of version 1](gate.md#records-of-version-1)) come in one
   by one, whether the ledger comes in or not. Nothing here can verify them, and the plan says so with their number. They can only refuse a key,
   since the gate goes by their names, so leaving one out could hide a fail. A file this seat has under the same name stays as it is. Where
-  `GATE_LEDGER` names a ledger elsewhere, the plan says that you have to copy `check-record-1` there before the next gate run;
+  `GATE_LEDGER` names a ledger elsewhere, the plan says that you have to copy `check-record-1` there before the next gate run.
+  The export stops, makes no bundle and names the place when a directory there cannot be listed, or when a record cannot go along (a link, a
+  file that cannot be read or is too large);
 - the history: each line must be an entry of the kind `qargi-history-entry` of this project; any other line is left out and named by its
   number. An entry with the mark of a sign-off (`signoff`, [the sign-off of a feature](git-flow.md#the-sign-off-of-a-feature)) comes in
   without the mark and is named too: a sign-off counts on the seat that made it, unless this seat holds the very line already;
