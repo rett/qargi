@@ -275,12 +275,15 @@ def checks_digest(file_sha256, pins):
     return sha256(digest_bytes(file_sha256, pins))
 
 
-def covered(entry, declared):
-    for d in declared:
-        d = d.rstrip('/')
-        if entry == d or entry.startswith(d + '/'):
-            return True
-    return False
+def covering(declared):
+    """-> a function: is the path ENTRY a declared one, or below one? It is asked of records that nobody signed, so neither many paths nor a long one
+    may take long."""
+    tops = {d.rstrip('/') for d in declared}
+    lengths = {len(d) for d in tops}
+
+    def covered(entry):
+        return entry in tops or any(c == '/' and i in lengths and entry[:i] in tops for i, c in enumerate(entry))
+    return covered
 
 
 def private_root(arg=None, environ=None):
@@ -647,7 +650,7 @@ def record_problems(rec, sha=None):
             p.append('a pass record has a failedStep or a reason')
         if log is None:
             p.append('a pass record has no log')
-        if ignored and not all(covered(e['path'], declared) for e in ignored):
+        if ignored and not all(map(covering(declared), [e['path'] for e in ignored])):
             p.append('a pass record lists an ignored entry outside every declared path')
     elif result == 'fail':
         if rec['reason'] == 'interrupted':

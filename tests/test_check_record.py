@@ -3,7 +3,7 @@
 and is never imported. Skips when ssh-keygen or git is not installed.
 Run: python3 tests/test_check_record.py"""
 import hermetic  # first: scrubs the caller's environment
-import base64, copy, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
+import base64, collections, copy, hashlib, json, os, random, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -402,9 +402,9 @@ class Vectors(unittest.TestCase):
                     ('a' * 40, None, 'b' * 64, 'x' * 65)):
             with self.subTest(bad=bad), self.assertRaises(C.UsageError):
                 C.check_key(bad)
-        self.assertTrue(C.covered('build/x', ['build/']))
-        self.assertTrue(C.covered('build', ['build']))
-        self.assertFalse(C.covered('buildx', ['build/']))
+        self.assertTrue(C.covering(['build/'])('build/x'))
+        self.assertTrue(C.covering(['build'])('build'))
+        self.assertFalse(C.covering(['build/'])('buildx'))
 
 
 class ChecksFile(unittest.TestCase):
@@ -580,6 +580,33 @@ class PrivateCopies(unittest.TestCase):
         self.assertEqual(C.check_private_root(self.root, forbidden), os.path.realpath(self.root))
         os.makedirs(os.path.join(self.t, 'Lx'))
         C.check_private_root(os.path.join(self.t, 'Lx'), forbidden)  # a sibling whose name starts like the ledger's is not inside
+
+
+class IgnoredPaths(unittest.TestCase):
+    def test_covered_is_the_declared_path_or_below_it(self):
+        def by_each(entry, declared):
+            return any(entry == d.rstrip('/') or entry.startswith(d.rstrip('/') + '/') for d in declared)
+        rnd, seen = random.Random(1), collections.Counter()
+        for _ in range(20000):
+            entry, *declared = (''.join(rnd.choice('ab/') for _ in range(rnd.randrange(8))) for _ in range(rnd.randrange(1, 6)))
+            want = by_each(entry, declared)
+            seen[want] += 1
+            self.assertIs(C.covering(declared)(entry), want, (entry, declared))
+        self.assertGreater(min(seen[True], seen[False]), 1000)
+
+    def test_a_statement_with_many_paths_is_read_soon(self):
+        """Many entries below many declared paths, and one entry with very many ancestors."""
+        body, sig = C.open_envelope(golden('pass', '0001.pass.json'))
+        st = json.loads(body)
+        p = st['predicate']
+        for declared, paths in ((['a'] * 80000 + ['z'], ['z/%05d' % i for i in range(4000)]), (['z'], ['z' + '/a' * 400000])):
+            p['checks']['ignoredPaths'], p['ignored'] = declared, [{'path': x, 'type': 'file', 'sha256': '0' * 64} for x in paths]
+            data = C.envelope(canon(st), sig)
+            with self.subTest(paths=len(paths)):
+                t0 = time.monotonic()
+                self.assertEqual(len(C.read_record(data).obj['ignored']), len(paths))
+                took = time.monotonic() - t0
+                self.assertLess(took, 20)
 
 
 class Records(unittest.TestCase):

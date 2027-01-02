@@ -471,9 +471,10 @@ def clean_check(clone, commit, tree, declared):
         else:
             entries.append(rel)
     listing, outside, special = [], False, False
+    covered = CR.covering(declared)
     for rel in sorted(set(entries)):
         text = rel.decode('ascii', 'replace')
-        if not CR.covered(text, declared):
+        if not covered(text):
             outside = True
         if not _printable(rel):
             special = True
