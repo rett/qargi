@@ -4,19 +4,14 @@
  "goal": "Links and lost disks in the ledger of the gate hide no fail",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2027-01-02T03:52:06Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2027-01-02T04:49:06Z",
- "finished_at": null,
+ "finished_at": "2027-01-02T05:14:14Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 4,
- "updated_at": "2027-01-02T04:49:06Z",
+ "rev": 5,
+ "updated_at": "2027-01-02T05:14:14Z",
  "feature": "ledger-links",
  "project": "qargi"
 }
