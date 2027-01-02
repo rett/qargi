@@ -9,8 +9,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Upgrade notes
 - **Action for everyone who uses `qargi gate`:** its test records have a new form, `check-record/2`, and this version does not read the old one (`docs/flow/gate.md`, Records of version 1). A trust set of version 1 makes the gate stop (exit 2). Change each branch that your CI guards in this order:
   1. With the qargi you have now, gate and land the removal of `.check-record`.
-  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`.
+  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`. If these files are in the guarded branch, change them in the commit of step 1, because no commit between 1 and 3 is accepted.
   3. Land a commit that adds `.check-record` again, with the line `qargi gate key` prints now. The owner signs that commit; it cannot be gated.
+  - Then rebase the open branches that began before step 3: `qargi gate run` stops on a commit whose parent has the old trust set or none.
   - Content that has an old record, also a pass, is refused on the same base and env. Change the content or the base.
   - Keep `check-record-1` beside the new ledger wherever you copy or move it: it holds the old fails.
   - Scripts find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
@@ -23,6 +24,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi gate merge` no longer lands a commit when it cannot look into the directory of another checks file for the same merge: a fail there was passed over without a word. It now ends with `error` or `refused` and names the directory.
+- `qargi gate check` ends with a status line (`error`) when the directory of the records cannot be listed, and `qargi gate run` names the failed step also when its record cannot be written.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it. `qargi lead state export` names the texts it leaves behind.
 - An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes, except that of a module which changes or goes before the next install has ended.
 - The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and the wrapped text of its explanation of that sandbox fits 80 columns.

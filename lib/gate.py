@@ -975,6 +975,11 @@ class Gate:
 
     def _final(self, result, entries, listing, failed, reason):
         key = self.key
+        if result == 'fail':
+            try:
+                say('step %s failed (%s)' % (failed, reason))  # now: a ledger that takes no record would leave no word of it
+            except OSError:   # the record comes first
+                pass
         log = self._log_field()
         other = self._appeared()
         if other:
@@ -999,7 +1004,7 @@ class Gate:
         if other:
             return self._verdict_now()
         if result == 'fail':
-            say('step %s failed (%s): a fail is final; a change to the tree (or another base) is needed' % (failed, reason))
+            say('a fail is final; a change to the tree (or another base) is needed')
         return result
 
     def _verdict_now(self):
@@ -1202,7 +1207,12 @@ def verb_check(o):
             say(why)
             status(word, key)
             return 1
-        res = CR.verify_key(CR.Ledger(ledger_root), key, trust, objects=repo.gr.subject, checks=priv)
+        try:
+            res = CR.verify_key(CR.Ledger(ledger_root), key, trust, objects=repo.gr.subject, checks=priv)
+        except OSError as e:
+            say('the records of the key cannot be read: %s' % e)
+            status('error', key)
+            return 1
     finally:
         CR.remove_private(priv.dir)
     if res.verdict == 'invalid':

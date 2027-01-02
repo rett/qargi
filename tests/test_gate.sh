@@ -841,12 +841,20 @@ run vgate run "$T/LV" --commit "$on2"; vnone "and a second branch with a set of 
 l=$T/LU1; run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } || no "(setup) a pass"
 bad=$l/check-record-2/$S1/root/$(printf 'd%.0s' {1..64})/none/0001.fail.json; mkdir -p "$(dirname "$bad")"; echo cut > "$bad"; have=$(recs_of "$l")
 run rgate "$l" --checks "$T/other"
-{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && grep -qF "or from refs/check-record/2/$S1 if it was pushed. Do not delete it and do not start a new ledger" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
 run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } && ok "and the key that has its pass keeps it" || { no "the pass beside an unreadable record (rc=$RC)"; shown; }
 rm "$bad"; printf 'a echo cut > "%s"\n' "$bad" > "$T/cutter"
 run rgate "$l" --checks "$T/cutter"
 { [ "$RC" = 1 ] && word invalid; } && ok "a record that a step damages: the run ends without a pass" || { no "a step that writes into the ledger (rc=$RC)"; shown; }
 run gate check --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/cutter"; { [ "$RC" = 1 ] && word fail; } && ok "and its unfinished run counts as a fail" || { no "check after it (rc=$RC)"; shown; }
+printf 'a echo cut > "%s"; exit 3\n' "$bad" > "$T/cutter2"; rm "$bad"
+run rgate "$l" --checks "$T/cutter2"
+{ [ "$RC" = 1 ] && word invalid && grep -q 'step a failed (exit)$' "$T/e"; } && ok "a step that damages a record and fails: the message still names the step and why" || { no "a failing step that writes into the ledger (rc=$RC)"; shown; }
+rm "$bad"; kd=$(dirname "$(recs_of "$l" | grep pass.json)")
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$kd"; run gate check --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/pass"; chmod 700 "$kd"
+  { [ "$RC" = 1 ] && word error && grep -qF "$kd" "$T/e" && ! grep -q Traceback "$T/e"; } && ok "check of a key directory that cannot be listed: error, and the line of the key" || { no "check, a key directory that cannot be listed (rc=$RC)"; shown; }
+fi
 
 # the CI job of docs/flow/gate.md, as it stands there
 if bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
