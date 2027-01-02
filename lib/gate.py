@@ -45,7 +45,7 @@ made), since its --die-with-parent follows the thread that started it. No step t
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
-import errno, contextlib, hashlib, os, re, signal, stat, subprocess, sys, time  # noqa: E401
+import contextlib, errno, hashlib, os, re, signal, stat, subprocess, sys, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -1203,6 +1203,7 @@ def verb_run(o):
         say('stopped by signal %d: %s' % (t.signum, 'the status line was printed before, and it holds' if printed
                                           else 'the %s record is written, and a later run of the key goes by it%s' % (g.last_written, unpushed(g)) if g.last_written
                                           else 'the pending record stays, and a later run of the key writes its interrupted fail' if g.pending_written
+                                          else 'nothing new was recorded, and the fail of this key stands%s' % unpushed(g) if g.pushable
                                           else 'nothing was recorded'))
         return 128 + t.signum
     return 0 if word == 'pass' else 1

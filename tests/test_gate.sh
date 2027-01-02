@@ -710,6 +710,11 @@ G.remote_push = push
 sys.exit(G.main(sys.argv[3:]))' "$ROOT/lib" "$T/LS14/check-record-2/$TREE_S1" run --repo "$R" --ledger "$T/LS14" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --sandbox none --checks "$T/seen" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && grep -q 'is not in the ledger any more' "$T/e" && grep -q 'were not pushed to' "$T/e" && [ "$(rtip "$DB")" = "$was" ]; } && ok "records that are gone at the push: it says that nothing was pushed" || { no "the tree is gone at the push (rc=$RC)"; shown; }
 
+EB=$T/early.git; mkbare "$EB" || no "cannot make the bare remote"; have=$(recs_of "$T/LS14")
+sig "$T/LS14" push run --commit "$S1" --remote "$EB"
+{ [ "$RC" = 143 ] && grep -qF "stopped by signal 15: nothing new was recorded, and the fail of this key stands. The records of this tree may not have been pushed to $EB: the same call again pushes them" "$T/e" && [ "$(recs_of "$T/LS14")" = "$have" ]; } \
+  && ok "a signal during the push of an earlier fail: the message leaves it open" || { no "a signal during the push of an earlier fail (rc=$RC)"; shown; }
+
 g update-ref refs/heads/tgts "$S1"
 sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
 stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"
