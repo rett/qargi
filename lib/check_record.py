@@ -1482,10 +1482,10 @@ def _record_files(base, depth=4, onerror=None):
                     except OSError as e:
                         onerror(e)
             continue
-        dirnames[:] = []
-        for name in sorted(filenames):
+        for name in sorted(filenames + dirnames):
             if REC_NAME_RE.fullmatch(name):
                 out.append((os.path.join(rel, name), os.path.join(dirpath, name)))
+        dirnames[:] = []
     return out
 
 

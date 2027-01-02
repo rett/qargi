@@ -1254,10 +1254,12 @@ class LedgerChain(unittest.TestCase):
                         self.w.run('pending', private=other)
                     self.assertEqual((self.head(), C.lock_held(self.L.base)), (before, False))
                     os.unlink(path)
-        os.mkfifo(os.path.join(elsewhere, '0005.fail.json'))
-        with self.assertRaises(C.LedgerError):
-            self.w.run('pending', private=other)
-        os.unlink(os.path.join(elsewhere, '0005.fail.json'))
+        for make, remove in ((os.mkfifo, os.unlink), (os.mkdir, os.rmdir)):
+            with self.subTest(make.__name__):
+                make(os.path.join(elsewhere, '0005.fail.json'))
+                with self.assertRaisesRegex(C.LedgerError, '0005.fail.json cannot be read'):
+                    self.w.run('pending', private=other)
+                remove(os.path.join(elsewhere, '0005.fail.json'))
         if os.geteuid() != 0:
             os.chmod(elsewhere, 0)
             with self.assertRaises(PermissionError):
