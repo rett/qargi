@@ -814,9 +814,10 @@ class Gate:
             return self._interrupted(res.last)
         if res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
-        if self.remote is not None and self.guard is None:
+        if self.remote is not None:
             try:
-                why = self._other_commit()
+                self.ledger.walk(key.tree)  # raises for what the push could not take along
+                why = self._other_commit() if self.guard is None else None
             except OSError as e:
                 raise Stop('error', key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
             if why:

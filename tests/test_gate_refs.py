@@ -775,11 +775,30 @@ class LedgerMirror(unittest.TestCase):
         write(os.path.join(kd, '.0002.pending.json.tmp'), b'temporary\n')
         write(os.path.join(kd, 'notes.txt'), b'not a record\n')
         write(os.path.join(w.ledger[A].base, w.tree, 'not-a-base', key.digest, 'none', '0000.pending.json'), b'{}')
-        os.symlink(kd, os.path.join(os.path.dirname(kd), 'linked'))
+        os.symlink(kd, os.path.join(os.path.dirname(kd), 'not an env'))
         files = G.ledger_mirror(w.ledger[A], w.tree)
         prefix = '%s/%s/none/%s/' % (w.b0, key.digest, A)
         self.assertEqual(sorted(files), [prefix + n for n in ('0000.pending.json', '0001.pass.json')])
         self.assertEqual(G.ledger_mirror(w.ledger[A], 'e' * 40), {})
+
+    def test_a_link_in_the_place_of_a_directory_is_not_left_out(self):
+        w = World(self)
+        key, _ = w.run()
+        env = w.ledger[A].keydir(key)
+        for d in (env, os.path.dirname(env), os.path.dirname(os.path.dirname(env))):
+            for there in (True, False):
+                with self.subTest(d=d, there=there):
+                    os.rename(d, d + '-away')
+                    os.symlink(d + '-away' if there else d + '-nowhere', d)
+                    try:
+                        res, msgs = w.push()
+                    finally:
+                        os.unlink(d)
+                        os.rename(d + '-away', d)
+                    self.assertEqual(res.status, 'failed')
+                    self.assertIn(d, msgs[0])
+                    self.assertIsNone(w.remote_tip())
+        self.assertEqual(w.push()[0].status, 'pushed')
 
     def test_unreadable_signer(self):
         w = World(self)
