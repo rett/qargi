@@ -450,10 +450,14 @@ F=$(find "$T/LH" -name '*.fail.json'); F=${F%/*/*}
 gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$M" > /dev/null 2>&1 || no "(setup) a pass of the merge commit"
 hidden "$T/pass"; { [ "$RC" = 1 ] && word fail; } && ok "(setup) a merge beside a fail of other checks: fail" || { no "merge beside a fail of other checks (rc=$RC)"; shown; }
 mv "$F" "$T/hidden.d"
+hb=$T/hidden.git; mkbare "$hb" || no "cannot make $hb"; printf 'a true\n# remote\n' > "$T/hidden.c"
 for how in 'mkdir -m 000' 'ln -s nowhere'; do
   [ "$how $(id -u)" != 'mkdir -m 000 0' ] || { echo "skip a directory that cannot be entered: root enters it"; continue; }
   $how "$F"; hidden "$T/pass"; rm -rf "$F"
   { [ "$RC" = 1 ] && word error && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "merge beside other checks that cannot be looked at ($how): error, and the target stays" || { no "merge beside hidden checks, $how (rc=$RC)"; shown; }
+  have=$(recs_of "$T/LH"); $how "$F"; run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/hidden.c" --sandbox none --commit "$M" --remote "$hb"; rm -rf "$F"
+  { [ "$RC" = 1 ] && word error && grep -qF 'the records of the ledger cannot be looked at: ' "$T/e" && grep -qF "$F" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && [ -z "$(rrefs "$hb")" ] && [ "$(subjects)" = 0 ]; } \
+    && ok "run --remote beside them ($how): error, and the place; nothing recorded or pushed" || { no "run --remote beside hidden checks, $how (rc=$RC)"; shown; }
   hidden "$T/pass" "$how '$F'"; rm -rf "$F"
   { [ "$RC" = 1 ] && word refused && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "the same before the landing ($how): refused, and the target stays" || { no "hidden checks before the landing, $how (rc=$RC)"; shown; }
 done

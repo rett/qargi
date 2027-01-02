@@ -815,7 +815,10 @@ class Gate:
         if res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
         if self.remote is not None and self.guard is None:
-            why = self._other_commit()
+            try:
+                why = self._other_commit()
+            except OSError as e:
+                raise Stop('error', key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
             if why:
                 raise Stop('refused', key, why)
         last = max(res.records, key=lambda r: r.seq) if res.records else None
