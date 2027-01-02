@@ -428,6 +428,34 @@ printf 'another message\n' > "$T/msg"; MSG=(--message-file "$T/msg"); again "$T/
 gate run --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/other" --sandbox none --commit "$M" > /dev/null 2>&1; MSG=(); again "$T/merger"
 { [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'any commit on the target' "$T/e"; } && ok "when the records name two commits it is refused, and the message has no command" || { no "two commits (rc=$RC)"; shown; }
 
+# a fail of other checks that cannot be looked at: the merge does not go on as if there were none
+hidden() {  # CHECKS [SCRIPT]: a merge beside the fail; SCRIPT runs when the gate has its pass, before the landing
+  g update-ref refs/heads/tgth "$S1"
+  run python3 -I -c 'import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+execute, script = G.Gate.execute, sys.argv[2]
+def then(self):
+    word = execute(self)
+    subprocess.run(["sh", "-c", script], check=True)
+    return word
+G.Gate.execute = then
+sys.exit(G.main(sys.argv[3:]))' "$ROOT/lib" "${2:-:}" merge --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$1" --sandbox none \
+    --into tgth --from src -- "$T/merger" "$R" tgth '{expect-commit}' '{expect-base}'
+}
+printf 'a false\n' > "$T/hidden"; hidden "$T/hidden"; M=$(sed -n 's/^.*merge commit \([0-9a-f]*\) (parents.*/\1/p' "$T/e")
+F=$(find "$T/LH" -name '*.fail.json'); F=${F%/*/*}
+gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$M" > /dev/null 2>&1 || no "(setup) a pass of the merge commit"
+hidden "$T/pass"; { [ "$RC" = 1 ] && word fail; } && ok "(setup) a merge beside a fail of other checks: fail" || { no "merge beside a fail of other checks (rc=$RC)"; shown; }
+mv "$F" "$T/hidden.d"
+for how in 'mkdir -m 000' 'ln -s nowhere'; do
+  [ "$how $(id -u)" != 'mkdir -m 000 0' ] || { echo "skip a directory that cannot be entered: root enters it"; continue; }
+  $how "$F"; hidden "$T/pass"; rm -rf "$F"
+  { [ "$RC" = 1 ] && word error && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "merge beside other checks that cannot be looked at ($how): error, and the target stays" || { no "merge beside hidden checks, $how (rc=$RC)"; shown; }
+  hidden "$T/pass" "$how '$F'"; rm -rf "$F"
+  { [ "$RC" = 1 ] && word refused && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "the same before the landing ($how): refused, and the target stays" || { no "hidden checks before the landing, $how (rc=$RC)"; shown; }
+done
+
 # a commit whose message was changed after its gate has the pass of the old one, but CI looks for its own
 reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)
 gate run --repo "$R" --ledger "$T/LW9" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" > "$T/o" 2> "$T/e"

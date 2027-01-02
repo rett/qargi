@@ -80,7 +80,7 @@ def case_classes(source):
         return [name] + [a for b in base_names(name) for a in lineage(b, seen + (name,))]
 
     def is_case(name):
-        return any(b == "TestCase" for n in lineage(name) for b in base_names(n))
+        return any(b == "TestCase" or b not in classes and b != "object" for n in lineage(name) for b in base_names(n))
 
     def has_tests(name):
         return any(isinstance(f, ast.FunctionDef) and f.name.startswith("test") for n in lineage(name) for f in classes[n].body)
