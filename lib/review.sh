@@ -511,7 +511,7 @@ PY
     [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
     line=$(jq -c --argjson w "$3" '.scope_widened = ((if (.scope_widened | type) == "array" then .scope_widened else [] end) + [$w])' <<<"$line") && hit=1
   }
-  [ -f "$wreg" ] && reg_rewrite --hit widen_line "$RUN" "$wid" "$wrec" || fail "could not record the widened scope in $wreg: nothing was changed"
+  [ -f "$wreg" ] && reg_rewrite --hit --text "$wid" widen_line "$RUN" "$wid" "$wrec" || fail "could not record the widened scope in $wreg: nothing was changed"
   # the widening is recorded from here on: an audit line that cannot be written is said, with the record, and the verb ends with 1 after its report
   wst=0
   if ! ( audit_log "review:widen" "$RUN +$(jq -r '.added | join(",")' <<<"$wrec"): $WWHY" ); then
@@ -744,7 +744,7 @@ done_name() {
     case $rc in 0) done_why "$old" "$2";; 4) ;; *) fail "whether another check of $2 failed could not be read: nothing was changed or run";; esac
     return 0
   fi
-  reg_rewrite --hit done_line "$1" "$DCMD" "$DWHY" "$who" "$(g rev-parse "$3^{tree}")" || fail "could not record the check in the lead's registry: nothing was changed or run"
+  reg_rewrite --hit --text "${1##*/}" done_line "$1" "$DCMD" "$DWHY" "$who" "$(g rev-parse "$3^{tree}")" || fail "could not record the check in the lead's registry: nothing was changed or run"
   audit_log "review:done-named" "$1 ${old:+$old -> }$DCMD${DWHY:+: $DWHY}"
 }
 # done_path_gate RUN -> refuses a PATH in which a file of the task could be found as a command, before anything is written
@@ -840,7 +840,7 @@ apply_record() {
   ! apply_marker_ok "$SRC" || IFS= read -r aline < "$SRC/applied" || aline="$BRANCH $tip $(now)"
   apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
   apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
-  apply_marked registry || { reg_rewrite --hit applied_line "$RUN" "$BRANCH" "$sha" "$tip" || fail "could not record the apply in the lead's registry: run qargi review apply again to finish it"; apply_mark registry; }
+  apply_marked registry || { reg_rewrite --hit --text "${RUN##*/}" applied_line "$RUN" "$BRANCH" "$sha" "$tip" || fail "could not record the apply in the lead's registry: run qargi review apply again to finish it"; apply_mark registry; }
   json_update "$amark" '.status = "done"' || fail "$amark could not record that the apply is done ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"
 }
 # apply_marker_ok DIR: DIR/applied is a plain file whose first two words name BRANCH at tip, as the record of the apply says (reads BRANCH tip)

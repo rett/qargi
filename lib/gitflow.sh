@@ -1192,7 +1192,8 @@ suite_cmdline() {
 # (lib/suite_queue.sh) is not reported as an unexplained run: the queue names it (the line of the wait: the holder, the place), and the run that waits is served when
 # the holder's suite has ended. Its processes (a busy mark of the holder, the tests/run.sh below its shell) are left out here.
 other_runs_warning() {
-  local rp mins=${QARGI_ACTIVE_MINUTES:-10} f b pid d line p cwd common anc q a qp
+  local rp mins=${QARGI_ACTIVE_MINUTES:-10} f b pid d p cwd common anc q a qp
+  local -a runs=()
   rp=$(readlink -f -- "$REPO" 2>/dev/null) || rp=$REPO
   case $mins in ''|*[!0-9]*) mins=10;; esac
   qp=" $(python3 -I "$SQ_PY" pids --state "$DA_STATE" 2>/dev/null | tr -s '[:space:]' ' ') "
@@ -1208,9 +1209,8 @@ other_runs_warning() {
     echo "qargi: warning: another whole-suite run of $PROJ is in progress ($b, pid $pid): two suites at once slow both and can fail on timeouts; going on" >&2
   done
   reg_load
-  for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
-    line=${LRUNS[$d]}
-    [ "$(jq -r --arg p "$rp" 'select(.repo == $p and ((.cleaned // "") == "")) | "x"' <<<"$line" 2>/dev/null)" = x ] || continue
+  reg_where runs '.repo == $p and ((.cleaned // "") == "")' --arg p "$rp" || true   # a warning: a read that fails stops no suite
+  for d in ${runs[@]+"${runs[@]}"}; do
     [ -d "$d" ] || continue
     [ -n "$(find "$d" -maxdepth 4 -mmin "-$mins" -print -quit 2>/dev/null)" ] || continue
     echo "qargi: warning: the local run $d of $PROJ had activity in the last $mins minutes: its member may be running tests; going on" >&2
