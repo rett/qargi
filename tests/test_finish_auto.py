@@ -562,11 +562,11 @@ class Asks(Base):
 
     def test_a_numbered_or_reversed_part_below_a_wrong_title_hides_no_looser(self):
         for title in ("## 2. What qargi asks", "# What qargi asks:", "**What qargi asks**"):
-            for part in ("## 1. same `a`", "## 2) same a", "## `a`: same", "## same `a`"):
+            for part in ("## 1. same `a`", "## 2) same a", "## `a`: same", "## same `a`", "## 1. `a`: same"):
                 with self.subTest(title=title, part=part):
                     text = "%s\n\n%s\nno less\n\n## looser `x`\nless\n" % (title, part)
                     self.assertEqual(S.sections(text, S.ASKS_SECTION, S.SAME, S.LOOSER), ({"x": ["looser", [], ""]}, [], False))
-            for part in ("## `a`: looser", "## a: **looser**", "## 1. a : looser than before"):
+            for part in ("## `a`: looser", "## a: **looser**", "## 1. a : looser than before", "## 1. `a`: looser", "## `a` : looser", "## File `a`: looser"):
                 with self.subTest(title=title, part=part):
                     got = S.sections("%s\n\n%s\nless\n\n## looser `x`\nless\n" % (title, part), S.ASKS_SECTION, S.SAME, S.LOOSER)
                     self.assertEqual((got[0], len(got[1]), got[2]), ({"x": ["looser", [], ""]}, 1, True))
@@ -574,10 +574,11 @@ class Asks(Base):
                 self.assertEqual(S.sections("%s\n\n## 1. looser `x`\nless\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[0], {"x": ["looser", [], ""]})
                 self.assertTrue(S.sections("%s\n\n## 1. looser\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[2])
 
-    def test_a_long_run_of_spaces_is_read_in_time(self):
-        for start in ("## ", "## looser a"):
-            with self.subTest(start=start):
-                code = "import signoff as S; S.sections('## 2. What qargi asks\\n\\n%s' + ' ' * 200000 + 'x\\n', S.ASKS_SECTION, S.SAME, S.LOOSER)" % start
+    def test_a_long_run_of_one_character_is_read_in_time(self):
+        for title, start, char in (("## 2. What qargi asks", "## ", " "), ("## 2. What qargi asks", "## looser a", " "), ("", "# a", " "), ("", "# a", "#"),
+                                   ("", "## What qargi asks", " "), ("", "## What qargi asks", "*"), ("# What qargi asks", "## looser a", " ")):
+            with self.subTest(title=title, start=start, char=char):
+                code = "import signoff as S; S.sections(%r + %r * 200000 + 'x\\n', S.ASKS_SECTION, S.SAME, S.LOOSER)" % (title + "\n\n" + start, char)
                 subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(S.__file__), check=True, timeout=60)
 
     def test_a_shallow_cut_hides_no_review(self):
