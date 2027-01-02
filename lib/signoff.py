@@ -297,10 +297,10 @@ def brief(project, repo, head, base, branch, commands, verdicts, members):
 def sections(text, section=SECTION, yes="accept", no="revise"):
     """({name: [word, quotes, own words]}, problems, doubt). Any other heading in the section, and a line of the reader's own that begins with the
     word `no`, is a problem: it may say of a file what the form does not. doubt: one of them has that word. Under ASKS_SECTION written in another way (a
-    number, a colon, another level, bold) only the word `no` counts, and a part with `yes` or `no` (numbered, or written `name: word`) does not end the section."""
+    number, a colon, another level, bold) only the word `no` counts, `name: no` is a doubt, and a part (numbered, or `name: yes`) does not end the section."""
     out, bad, doubt, inside, cur, fence, near = {}, [], False, False, None, "", 0
     number = r"(?:[0-9]+[.)]?\s+)?"
-    like = re.compile(r" {0,3}(#{1,6}(?=\s))?\s*(?:[0-9]+[.)]?\s+)?[*_]*%s[*_]*\s*:?[*_]*\s*#*\s*" % re.escape(section), re.I)
+    like = re.compile(r" {0,3}(#{1,6}(?=\s))?\s*(?:[0-9]+[.)]?\s+)?[*_]*%s[*_]*+\s*+:?[*_]*+\s*+#*+\s*" % re.escape(section), re.I)
     for line in text.splitlines():
         f = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence:
@@ -310,8 +310,8 @@ def sections(text, section=SECTION, yes="accept", no="revise"):
         if f:
             fence = f[1]
             continue
-        top = re.match(r" {0,3}#\s+(.*?)\s*#*\s*$", line)
-        if top and top[1].casefold() == section.casefold():
+        top = re.match(r" {0,3}#\s+(.*)", line)
+        if top and top[1].rstrip().rstrip("#").rstrip().casefold() == section.casefold():
             inside, cur, near = True, None, 0
             continue
         title = like.fullmatch(line) if section == ASKS_SECTION and (top or not inside) else None
@@ -320,13 +320,13 @@ def sections(text, section=SECTION, yes="accept", no="revise"):
             continue
         if near:
             level = len(re.match(r" {0,3}(#{0,6})", line)[1])
-            says = re.match(r" {0,3}#{1,6}\s+%s%s[\s:]+(\S.*?)\s*$" % (number, no), line)
+            says = re.match(r" {0,3}#{1,6}\s+%s%s[\s:]+(\S(?:.*\S)?)\s*$" % (number, no), line)
             if says:
                 out[says[1].strip("`")] = [no, [], ""]
-            elif re.match(r"[\W_]*%s%s(?![^\W_])" % (number, no), line, re.I) and not line.lstrip().startswith(">"):
+            elif re.match(r"[\W_]*%s%s(?![^\W_])|\s*#+\s++(?:[^:`]|`[^`]*`)*+:\s*[*_]*%s(?![^\W_])" % (number, no, no), line, re.I) and not line.lstrip().startswith(">"):
                 bad.append("the line %r stands under a heading that is not `# %s`" % (H.vis(line.strip())[:80], section))
                 doubt = True
-            elif 0 < level <= near and not re.match(r"[\W_]*%s%s(?![^\W_])|\s*#+\s+(?:`[^`]*`|[^:`]*):\s*[*_]*(?:%s|%s)(?![^\W_])" % (number, yes, yes, no), line, re.I):
+            elif 0 < level <= near and not re.match(r"[\W_]*%s%s(?![^\W_])|\s*#+\s++(?:[^:`]|`[^`]*`)*+:\s*[*_]*%s(?![^\W_])" % (number, yes, yes), line, re.I):
                 near = 0
             if not top:
                 continue
@@ -335,7 +335,7 @@ def sections(text, section=SECTION, yes="accept", no="revise"):
             continue
         if not inside or re.fullmatch(r"verdict: \w+", line.strip()):
             continue
-        item = re.match(r"##\s+(%s|%s)\s+(.*?)\s*$" % (yes, no), line)
+        item = re.match(r"##\s+(%s|%s)\s+(|\S(?:.*\S)?)\s*$" % (yes, no), line)
         if item:
             p = item[2][1:-1] if len(item[2]) > 1 and item[2][0] == item[2][-1] == "`" else item[2]
             if p in out:

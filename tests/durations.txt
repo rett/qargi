@@ -68,7 +68,8 @@
 152 bash tests/test_packs.sh
 71 shellcheck -x -S warning tests/test_[a-l]*.sh
 78 python3 tests/test_owner_answers.py
-80 python3 tests/test_push_answers.py
+24 python3 tests/test_push_answers.py Table Policy Changed Command Verbs
+50 python3 tests/test_push_answers.py WholeFiles
 54 python3 tests/test_trailer_rule.py
 64 python3 tests/test_check_answers.py
 73 python3 tests/test_check_record_verifier.py
@@ -146,7 +147,8 @@
 47 bash tests/test_release_gh.sh
 39 bash tests/test_marshal_batch.sh
 82 bash tests/test_run_draft.sh
-67 bash tests/test_lead.sh
+26 bash tests/test_lead.sh grant
+31 bash tests/test_lead.sh context
 521 bash tests/test_local_run.sh codex
 143 bash tests/test_instruction_budget.sh
 48 bash tests/test_check_record_conformance.sh Y
@@ -157,7 +159,8 @@
 65 bash tests/test_cloud_bases.sh
 389 bash tests/test_conformance_selftest.sh hidden
 489 bash tests/test_local_run.sh report
-71 bash tests/test_runtime_enable.sh
+30 bash tests/test_runtime_enable.sh enable
+31 bash tests/test_runtime_enable.sh accept
 106 bash tests/test_plain.sh
 22 bash tests/test_hermetic.sh main
 54 bash tests/test_hermetic.sh corpus
@@ -280,10 +283,12 @@
 29 bash tests/test_new.sh
 6 bash tests/test_canon_reach.sh
 110 python3 tests/test_upgrade.py T
-97 python3 tests/test_upgrade.py Words Conditions Moves
+53 python3 tests/test_upgrade.py Words
+21 python3 tests/test_upgrade.py Conditions Moves
 21 python3 tests/test_history.py
 9 bash tests/test_check_record_conformance.sh P
-66 python3 tests/test_refusals.py
+47 python3 tests/test_refusals.py TheShellHelpers
+11 python3 tests/test_refusals.py TheCatalogue Rendering ThePlanBasis TheDryStops WhatTheSourceRaises TheSeatCodes ThePage ARootWithPatternCharacters TheRatchet
 28 python3 tests/test_secret_scan.py
 15 bash tests/test_registry_entry.sh
 4 python3 tests/test_run_evidence.py
@@ -348,7 +353,7 @@
 90 bash tests/conformance.sh codex
 267 python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths
 18 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions InPlaceScripts PrefsScript SubprocessContract McpTools
-23 python3 tests/test_guard.py GlobBound TrimmedExpansions
+14 python3 tests/test_guard.py GlobBound TrimmedExpansions
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
 118 bash tests/test_journal_keys.sh
@@ -376,7 +381,8 @@
 3 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
 1 python3 tests/test_approvals.py
-77 python3 tests/test_prefs.py
+17 python3 tests/test_prefs.py BuiltIn Direction ALead TheOwner AMember Reading
+56 python3 tests/test_prefs.py Delivery ThePath
 6 python3 tests/test_comment_lint.py
 1 python3 tests/test_tree_clean.py
 1 python3 tests/test_lead_hooks.py

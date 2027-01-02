@@ -146,7 +146,7 @@ def in_parallel(fn, items, workers=8):
         return [fn(item) for item in items]
     _FORKED[0] = fn
     try:
-        with multiprocessing.get_context("fork").Pool(max(1, min(workers, len(items), os.cpu_count() or 1))) as pool:
+        with multiprocessing.get_context("fork").Pool(max(1, min(workers, len(items), len(os.sched_getaffinity(0))))) as pool:
             return pool.map(_in_worker, items, chunksize=1)
     finally:
         _FORKED[0] = None
@@ -5260,21 +5260,19 @@ class TrimmedExpansions(HookCase):
     def test_a_thousand_dependent_assignments_are_judged_not_refused_as_too_slow(self):
         """Each value is the one before and a step, so the text the guard reads grows with the chain; it is resolved once per variable."""
         n = self.CHAIN
-        for c in ("; ".join("x%d=$x%d/b" % (i + 1, i) for i in range(n)) + "; echo $x%d" % n,
-                  "x0=a; x0=b; " + "; ".join("x%d=$x%d/c" % (i + 1, i) for i in range(n)) + "; cat $x%d" % n,
-                  "; ".join("export x%d=${x%d}/b" % (i + 1, i) for i in range(n)) + "; ls $x%d" % n):
-            r = self.judged_in_time(c)
+        for r in in_parallel(self.judged_in_time, ("; ".join("x%d=$x%d/b" % (i + 1, i) for i in range(n)) + "; echo $x%d" % n,
+                                                   "x0=a; x0=b; " + "; ".join("x%d=$x%d/c" % (i + 1, i) for i in range(n)) + "; cat $x%d" % n,
+                                                   "; ".join("export x%d=${x%d}/b" % (i + 1, i) for i in range(n)) + "; ls $x%d" % n), 3):
             self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_long_chain_still_ends_in_the_real_path_it_builds(self):
         cred = self.credentials()
         n = self.CHAIN
-        c = "x0=%s; " % cred + "; ".join("x%d=$x%d/." % (i + 1, i) for i in range(n)) + "; cat $x%d/marshal_ed25519" % n
-        r = self.judged_in_time(c)
+        r, other = in_parallel(self.judged_in_time, ["x0=%s; " % cred + "; ".join("x%d=$x%d/." % (i + 1, i) for i in range(n)) + "; cat $x%d/%s" % (n, name)
+                                                     for name in ("marshal_ed25519", "other.token")], 2)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("would read the marshal's signing key", r.stderr)
-        c = "x0=%s; " % cred + "; ".join("x%d=$x%d/." % (i + 1, i) for i in range(n)) + "; cat $x%d/other.token" % n
-        self.assertEqual(self.judged_in_time(c).returncode, 0)
+        self.assertEqual(other.returncode, 0)
 
     def test_a_chain_that_multiplies_the_values_is_refused_at_once(self):
         """A word has at most 256 readings through the variables and a value built from them at most 16384 characters: a chain that squares the
@@ -7086,9 +7084,9 @@ class GlobBound(HookCase):
 
     def test_a_word_of_unclosed_brackets_is_matched_in_time(self):
         """fnmatch looks for the ] of every [ to the end of the pattern, quadratic in a word of unclosed brackets."""
-        for c in ("echo " + "a[" * 50000, "cat " + "[" * 100000, "echo x > " + "[!" * 50000, "echo '" + "a[" * 50000 + "'", "rm -f x" + "[a-" * 30000,
-                  "cat " + "*[" * 50000, "cat %s/" % self.clone + "a[" * 50000):
-            r = self.bash(c)
+        commands = ("echo " + "a[" * 50000, "cat " + "[" * 100000, "echo x > " + "[!" * 50000, "echo '" + "a[" * 50000 + "'", "rm -f x" + "[a-" * 30000,
+                    "cat " + "*[" * 50000, "cat %s/" % self.clone + "a[" * 50000)
+        for c, r in zip(commands, in_parallel(self.bash, commands, 3)):   # three: each has a CPU of its own, so the guard's limit stays the limit of one call
             self.assertNotIn(BUDGET_REFUSAL, r.stderr, c[:20])
             self.assertEqual(r.returncode, 0, (c[:20], r.stderr[:200]))
         G = self.J.m
