@@ -603,10 +603,9 @@ class IgnoredPaths(unittest.TestCase):
             p['checks']['ignoredPaths'], p['ignored'] = declared, [{'path': x, 'type': 'file', 'sha256': '0' * 64} for x in paths]
             data = C.envelope(canon(st), sig)
             with self.subTest(paths=len(paths)):
-                t0 = time.monotonic()
+                t0 = time.process_time()
                 self.assertEqual(len(C.read_record(data).obj['ignored']), len(paths))
-                took = time.monotonic() - t0
-                self.assertLess(took, 20)
+                self.assertLess(time.process_time() - t0, 20)
 
 
 class Records(unittest.TestCase):
