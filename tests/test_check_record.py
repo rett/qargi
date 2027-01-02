@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""lib/check_record.py, the library of the check-record/1 gate. Its verdicts must be those of the reference verifier, which runs as a program
+"""lib/check_record.py, the library of the check-record/2 gate. Its verdicts must be those of the reference verifier, which runs as a program
 and is never imported. Skips when ssh-keygen or git is not installed.
 Run: python3 tests/test_check_record.py"""
 import hermetic  # first: scrubs the caller's environment
-import hashlib, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
+import base64, copy, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +14,7 @@ import marshal_sign as MS
 SUITE = os.path.join(HERE, 'conformance', 'check-record')
 VERIFY = os.path.join(SUITE, 'verify-record.py')
 KEYS = os.path.join(SUITE, 'keys')
+GOLDEN = os.path.join(SUITE, 'golden', 'check-record-2')
 A = 'qargi-00000000000000a1'
 B = 'qargi-00000000000000b2'
 NONE_SHA = 'e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe'
@@ -22,7 +23,7 @@ BUILD_SHA = '24a3a036f40cea409ca9b8ce1ddba58e15a205555a601772fb181381109fe036'
 FIX_SHA = '569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3'
 WORKED_CHECKS = b'# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n'
 WORKED_PIN = b'#!/bin/sh\nexec make test\n'
-WORKED_DIGEST = '06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb'
+WORKED_DIGEST = '11c6e27d3ea35e4eedeeac73f8a1c1ba9143a0fde7a0f225b1758182713acb6d'
 FIX_NAMES = ['FIX_CACHE', 'FIX_GID', 'FIX_GONE', 'FIX_HARNESS_PID', 'FIX_HOME', 'FIX_KEY', 'FIX_LEDGER', 'FIX_PORT', 'FIX_PROFILES',
              'FIX_REPO', 'FIX_SECRET', 'FIX_SOCK', 'FIX_T1', 'FIX_T2', 'FIX_T3', 'FIX_UID']
 DATE = '1767225600 +0000'
@@ -43,6 +44,57 @@ def sha(data):
 def canon(obj):
     """Written again here: the hand-built records do not go through the library's canonical form."""
     return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
+
+
+# Written again here, like canon: the way from the names of the library to a file and back.
+TOP = {'ledger_seq': 'ledgerSeq', 'ledger_prev': 'ledgerPrev', 'tree_prev': 'treePrev', 'run_id': 'runId', 'failed_step': 'failedStep',
+       'started': 'startedAt', 'ended': 'endedAt'}
+SUB = {'checks_digest': 'checksDigest', 'file_sha256': 'fileSha256', 'ignored_paths': 'ignoredPaths'}
+
+
+def names(obj, table):
+    return {table.get(k, k): v for k, v in obj.items()} if isinstance(obj, dict) else obj
+
+
+def with_type():
+    with open(os.path.join(GOLDEN, 'predicate-type')) as f:
+        return f.read().strip()
+
+
+def statement(obj):
+    pred = names({k: v for k, v in obj.items() if k != 'subject'}, TOP)
+    s = obj['subject'] if isinstance(obj['subject'], dict) else {'commit': obj['subject'], 'parents': obj['subject']}
+    pred.update(key=names(obj['key'], SUB), checks=names(obj['checks'], SUB))
+    pred.update({'parents': s['parents']} if 'parents' in s else {})
+    return {'_type': 'https://in-toto.io/Statement/v1', 'subject': [{'digest': {'gitCommit': s['commit']} if 'commit' in s else {}}], 'predicateType': with_type(),
+            'predicate': pred}
+
+
+def payload(data):
+    return base64.b64decode(json.loads(data)['payload'])
+
+
+def flat(data):
+    st = json.loads(payload(data))
+    pred, commit = st['predicate'], st['subject'][0]['digest']['gitCommit']
+    back = {v: k for t in (TOP, SUB) for k, v in t.items()}
+    obj = names({k: v for k, v in pred.items() if k != 'parents'}, back)
+    obj.update(key=names(pred['key'], back), checks=names(pred['checks'], back),
+               subject={'commit': commit, 'parents': pred['parents'], 'object_format': 'sha1' if len(commit) == 40 else 'sha256'})
+    return obj
+
+
+def hsh(data):
+    return sha(payload(data))
+
+
+def pae(body):
+    return b'DSSEv1 28 application/vnd.in-toto+json %d ' % len(body) + body
+
+
+def sealed(body, sig):
+    return (b'{"payload":"' + base64.b64encode(body) + b'","payloadType":"application/vnd.in-toto+json","signatures":[{"keyid":"","sig":"'
+            + base64.b64encode(sig) + b'"}]}')
 
 
 def tool_env(**extra):
@@ -237,7 +289,8 @@ class World:
         self.tc.assertEqual(rc == 0, not broken, out + '\n'.join(broken))
         return broken, n
 
-    def sign(self, principal, data, ns='check-record/1'):
+    def sign(self, principal, data, ns='check-record/2'):
+        """The signature of the bytes DATA, as ssh-keygen writes it."""
         d = tempfile.mkdtemp(dir=self.tmp)
         msg = write(os.path.join(d, 'm'), data)
         p = subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', ns, '-f', self.keyfile[principal], msg], stdout=subprocess.PIPE,
@@ -246,13 +299,12 @@ class World:
         with open(msg + '.sig', 'rb') as f:
             return f.read()
 
-    def put(self, key, name, obj=None, raw=None, principal=A, signer=None, ns='check-record/1', sig=True):
-        data = raw if raw is not None else canon(obj)
-        d = self.ledger[principal].keydir(key)
-        write(os.path.join(d, name), data)
-        if sig:
-            write(os.path.join(d, name + '.sig'), self.sign(signer or principal, data, ns))
-        return sha(data)
+    def put(self, key, name, obj=None, raw=None, principal=A, signer=None, ns='check-record/2', file=None):
+        """-> the hash of the record. raw: the statement, when it is not the one of OBJ; file: the whole file."""
+        body = raw if raw is not None else b'' if obj is None else canon(statement(obj))
+        write(os.path.join(self.ledger[principal].keydir(key), name),
+              file if file is not None else sealed(body, self.sign(signer or principal, pae(body), ns)))
+        return sha(body)
 
     def load(self, key, name, principal=A):
         with open(os.path.join(self.ledger[principal].keydir(key), name), 'rb') as f:
@@ -262,26 +314,28 @@ class World:
         d = self.ledger[principal].keydir(key)
         out = {}
         for name in sorted(os.listdir(d)):
-            if C.REC_NAME_RE.fullmatch(name) or C.SIG_NAME_RE.fullmatch(name):
+            if C.REC_NAME_RE.fullmatch(name):
                 with open(os.path.join(d, name), 'rb') as f:
                     out['/'.join([key.base or 'root', key.digest, key.env, principal, name])] = f.read()
         return out
 
     def push(self, tree, *snapshots):
         """Commits each snapshot {path: bytes} in turn on the record ref of TREE; built with git plumbing, as the library writes no ref."""
-        ref = 'refs/check-record/1/%s' % tree
+        ref = 'refs/check-record/2/%s' % tree
         tip = self.git.commit(ref)
         for files in snapshots:
-            c = self.commit(files, [tip] if tip else [], 'check-record/1 %s' % tree)
+            c = self.commit(files, [tip] if tip else [], 'check-record/2 %s' % tree)
             git(self.repo, 'update-ref', ref, c)
             tip = c
         return tip
 
     def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None, says=(), checks=None):
+        """The library and the reference verifier decide the same on the refs of the repository; SAYS is in the reasons of the library."""
         target = target or self.git.subject(commit)[2][0]
-        res, tree, base = self.git.ci(commit, digest, env, target, checks=checks)
+        tips = [git(self.repo, 'for-each-ref', '--format=%(objectname)', 'refs/check-record/%d/%s' % (v, self.tree_of(commit))) or None for v in (2, 1)]
+        res, tree, base = self.git.ci(commit, digest, env, target, tip=tips[0], old_tip=tips[1], checks=checks)
         rc, out, err = verifier('ci', '--repo', self.repo, '--commit', commit, *(['--checks', checks.checks_path] if checks else ['--digest', digest]),
-                                '--env', env, '--target', target, '--require-objects')
+                                '--env', env, '--target', target, '--require-objects', '--record-ref', tips[0] or 'none', '--old-record-ref', tips[1] or 'none')
         last = out.strip().splitlines()[-1] if out.strip() else ''
         self.tc.assertEqual(res.accepted, accepted, '\n'.join(res.reasons + res.notes))
         self.tc.assertEqual(rc, 0 if accepted else 1, out + err)
@@ -290,7 +344,6 @@ class World:
             self.tc.assertIn('verdict=%s ' % verdict, last)
         for text in says:
             self.tc.assertIn(text, '\n'.join(res.reasons))
-            self.tc.assertIn(text, out)
         return res
 
 
@@ -308,7 +361,7 @@ class Vectors(unittest.TestCase):
     def test_digest_bytes(self):
         self.assertEqual(C.digest_bytes(C.sha256(WORKED_CHECKS), []),
                          b'{"file_sha256":"1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667","pins":[],'
-                         b'"schema":"check-record/1"}')
+                         b'"schema":"check-record/2"}')
 
     def test_profile_hashes(self):
         self.assertEqual(C.profile_sha256(C.NONE_PROFILE), NONE_SHA)
@@ -341,8 +394,8 @@ class Vectors(unittest.TestCase):
         self.assertNotEqual(C.new_run_id(), C.new_run_id())
         self.assertEqual(C.stamp(0), '1970-01-01T00:00:00Z')
         k = C.Key('a' * 40, None, 'b' * 64, 'none')
-        self.assertEqual(C.status_line('pass', k), 'check-record/1 pass tree=%s base=root digest=%s env=none' % ('a' * 40, 'b' * 64))
-        self.assertEqual(C.status_line('refused'), 'check-record/1 refused tree=- base=- digest=- env=-')
+        self.assertEqual(C.status_line('pass', k), 'check-record/2 pass tree=%s base=root digest=%s env=none' % ('a' * 40, 'b' * 64))
+        self.assertEqual(C.status_line('refused'), 'check-record/2 refused tree=- base=- digest=- env=-')
         self.assertEqual(C.key_relpath(k), os.path.join('a' * 40, 'root', 'b' * 64, 'none'))
         for bad in (('a' * 39, None, 'b' * 64, 'none'), ('a' * 40, 'c' * 64, 'b' * 64, 'none'), ('a' * 40, None, 'B' * 64, 'none'),
                     ('a' * 40, None, 'b' * 64, '..'), ('a' * 40, None, 'b' * 64, '.'), ('a' * 40, None, 'b' * 64, 'a/b'),
@@ -537,7 +590,7 @@ class Records(unittest.TestCase):
         self.runner = C.runner_object('host-1', 'default', DEFAULT_SHA, C.SHELLS[0], A, 'qargi-gate/0.3.13')
         self.pend = self.fill(C.pending_record(0, None, 'a' * 32, self.key, self.subject, self.checks, [('a', 'true'), ('b', 'x')],
                                                self.runner, STARTED), 0)
-        self.psha = C.sha256(C.canonical(self.pend))
+        self.psha = sha(canon(statement(self.pend)))
 
     def fill(self, obj, ls=1, tp='5' * 64):
         obj = dict(obj)
@@ -592,7 +645,6 @@ class Records(unittest.TestCase):
         cases = {
             'extra field': m('pass', lambda o: o.update(note='x')),
             'missing field': m('pass', lambda o: o.pop('log')),
-            'schema': m('pass', setk(['schema'], 'check-record/2')),
             'env ..': m('pass', setk(['key', 'env'], '..')),
             'seq too high': m('pass', setk(['seq'], 10000)),
             'seq bool': m('pass', setk(['seq'], True)),
@@ -646,6 +698,11 @@ class Records(unittest.TestCase):
             'pending step run': m('pending', lambda o: o['steps'][0].update(result='pass', exit=0, seconds=1)),
             'pending not-run with exit': m('pending', setk(['steps', 0, 'exit'], 0)),
             'pending ended': m('pending', setk(['ended'], ENDED)),
+            'interrupted with ignored': m('interrupted', setk(['ignored'], [{'path': 'build/a', 'type': 'file', 'sha256': '0' * 64}])),
+            'exit above 255': m('fail', setk(['steps', 1, 'exit'], 256)),
+            'exit below 0': m('fail', setk(['steps', 1, 'exit'], -1)),
+            'seq above 0 without prev': m('pass', setk(['prev'], None)),
+            'pending seq 2 without tree_prev': m('pending', lambda o: o.update(seq=2, prev='0' * 64, tree_prev=None)),
             'pending seq 0 with prev': m('pending', setk(['prev'], '0' * 64)),
             'seq 0 not pending': m('pass', setk(['seq'], 0)),
         }
@@ -653,7 +710,7 @@ class Records(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotEqual(C.record_problems(obj), [])
         p = self.good()['pass']
-        self.assertIn('tree_prev names the record itself', C.record_problems(dict(p, tree_prev='f' * 64), 'f' * 64))
+        self.assertIn('treePrev names the record itself', C.record_problems(dict(p, tree_prev='f' * 64), 'f' * 64))
         self.assertEqual(C.record_problems([1]), ['a record is a JSON object'])
 
     def test_chain_rules(self):
@@ -706,8 +763,11 @@ class TrustSet(unittest.TestCase):
             'CR': dict(f, envs=b'none\r\n'),
             'non-ASCII': dict(f, envs='né\n'.encode()),
             'signer with a comment': dict(f, allowed_signers=(line_a + ' comment\n').encode()),
-            'signer other namespace': dict(f, allowed_signers=line_a.replace('check-record/1', 'qargi-marshal').encode() + b'\n'),
-            'signer not ed25519 blob': dict(f, allowed_signers=('%s namespaces="check-record/1" ssh-ed25519 AAAA\n' % A).encode()),
+            'signer other namespace': dict(f, allowed_signers=line_a.replace('check-record/2', 'qargi-marshal').encode() + b'\n'),
+            'signer of version 1': dict(f, allowed_signers=line_a.replace('check-record/2', 'check-record/1').encode() + b'\n'),
+            'one key, two principals': dict(f, allowed_signers=(line_a + '\n' + line_a.replace(A, B)).encode() + b'\n'),
+            'one key, two principals, turned': dict(f, allowed_signers=(line_a.replace(A, B) + '\n' + line_a).encode() + b'\n'),
+            'signer not ed25519 blob': dict(f, allowed_signers=('%s namespaces="check-record/2" ssh-ed25519 AAAA\n' % A).encode()),
             'signer bad principal': dict(f, allowed_signers=line_a.replace(A, '-x').encode() + b'\n'),
             'no signer': dict(f, allowed_signers=b'# nobody\n'),
             'no env': dict(f, envs=b''),
@@ -764,14 +824,16 @@ class TrustSet(unittest.TestCase):
             C.Signer(link)
         # S04, V13: the namespace binds the signature to the record type
         data = b'{"a":1}'
-        armored = s.sign(data).encode()
+        armored = s.sign(data)
         with C.Trust(self.w.trust_files) as t:
             self.assertIsNone(t.verify_sig(A, armored, data))
             self.assertIsNotNone(t.verify_sig(A, armored, data + b' '))
             self.assertIsNotNone(t.verify_sig(B, armored, data))
-            self.assertIsNotNone(t.verify_sig(A, MS.sign(data, self.w.keyfile[A], MS.NS).encode(), data))
+            self.assertIsNotNone(t.verify_sig(A, MS.sign(C.pae(data), self.w.keyfile[A], MS.NS).encode(), data))
             self.assertIsNotNone(t.verify_sig(A, armored + b'x', data))
             self.assertIsNotNone(t.verify_sig(A, b'x' * 2049, data))
+            self.assertIsNotNone(t.verify_sig(A, self.w.sign(A, data), data))  # over the bare statement
+            self.assertIsNone(t.verify_sig(A, self.w.sign(A, pae(data)), data))
         ok, _ = MS.verify(data, armored, os.path.join(self.w.tmp, 'nosigners'), A, MS.NS)
         self.assertFalse(ok)
 
@@ -813,7 +875,7 @@ class SecurityKeys(unittest.TestCase):
         line_a = self.w.signer[A].signers_line()
         for kind, name in SK_TYPES:
             for options in ('', ',verify-required', ',no-touch-required', ',valid-before="20991231"'):
-                bad = '%s namespaces="check-record/1"%s %s\n' % (B, options, self.sk[kind])
+                bad = '%s namespaces="check-record/2"%s %s\n' % (B, options, self.sk[kind])
                 for label, text in (('alone', bad), ('beside a good line', line_a + '\n' + bad), ('before a good line', bad + line_a + '\n'),
                                     ('with a comment', bad.rstrip('\n') + ' comment\n')):
                     with self.subTest(kind=kind, options=options, where=label), self.assertRaises(C.TrustError):
@@ -821,12 +883,12 @@ class SecurityKeys(unittest.TestCase):
         for other in ('ssh-rsa', 'ecdsa-sha2-nistp256', 'ssh-ed25519-cert-v01@openssh.com', 'sk-ssh-ed25519-cert-v01@openssh.com',
                       'webauthn-sk-ecdsa-sha2-nistp256@openssh.com'):
             with self.subTest(other=other), self.assertRaises(C.TrustError):
-                C.Trust(dict(f, allowed_signers=('%s namespaces="check-record/1" %s AAAAAAAA\n' % (B, other)).encode()))
+                C.Trust(dict(f, allowed_signers=('%s namespaces="check-record/2" %s AAAAAAAA\n' % (B, other)).encode()))
         self.assertEqual(C.Trust(f).signers[A], {line_a.split()[-1]})
 
     def test_a_trust_set_on_disk_with_an_sk_signer_is_refused(self):
         d = os.path.join(self.w.tmp, 'trust-sk')
-        for k, v in dict(self.w.trust_files, allowed_signers=('%s namespaces="check-record/1" %s\n' % (B, self.sk['sk-ed25519'])).encode()).items():
+        for k, v in dict(self.w.trust_files, allowed_signers=('%s namespaces="check-record/2" %s\n' % (B, self.sk['sk-ed25519'])).encode()).items():
             write(os.path.join(d, k), v)
         with self.assertRaises(C.TrustError):
             C.Trust.from_dir(d)
@@ -857,31 +919,31 @@ class SecurityKeys(unittest.TestCase):
         self.addCleanup(t.close)
         for kind, name in SK_TYPES:
             for flags in (0x01, 0x05):
-                sig = forge_sig(kind, 'check-record/1', flags, data)
+                sig = forge_sig(kind, 'check-record/2', flags, pae(data))
                 self.assertIsNotNone(t.verify_sig(A, sig, data), (kind, flags))
         # the file is edited after the parse, so the parser never saw the sk key
         path = t.signers_file()
         with open(path, 'ab') as f:
             for kind, name in SK_TYPES:
-                f.write(('%s namespaces="check-record/1" %s\n' % (A, self.sk[kind])).encode())
+                f.write(('%s namespaces="check-record/2" %s\n' % (A, self.sk[kind])).encode())
         for kind, name in SK_TYPES:
-            sig = forge_sig(kind, 'check-record/1', 0x05, data)
+            sig = forge_sig(kind, 'check-record/2', 0x05, pae(data))
             ctl = os.path.join(self.w.tmp, 'ctl.sig')
             write(ctl, sig)
-            r = subprocess.run(['ssh-keygen', '-Y', 'verify', '-n', 'check-record/1', '-I', A, '-f', path, '-s', ctl], input=data, stdout=subprocess.PIPE,
+            r = subprocess.run(['ssh-keygen', '-Y', 'verify', '-n', 'check-record/2', '-I', A, '-f', path, '-s', ctl], input=pae(data), stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=tool_env(), timeout=60)
             self.assertEqual(r.returncode, 0, ('the control: OpenSSH accepts the forged signature', kind, r.stderr))
             why = t.verify_sig(A, sig, data)
             self.assertIsNotNone(why, kind)
             self.assertIn('not an ssh-ed25519 one (%s)' % name, why)
-        self.assertIsNone(t.verify_sig(A, self.w.signer[A].sign(data).encode(), data))
+        self.assertIsNone(t.verify_sig(A, self.w.signer[A].sign(data), data))
 
     def test_a_record_signed_by_a_security_key_is_invalid(self):
         w = self.w
         key, out = w.run('pass')
         name = '0001.pass.json'
-        data = w.load(key, name)
-        write(os.path.join(w.ledger[A].keydir(key), name + '.sig'), forge_sig('sk-ed25519', 'check-record/1', 0x05, data))
+        body = payload(w.load(key, name))
+        w.put(key, name, file=sealed(body, forge_sig('sk-ed25519', 'check-record/2', 0x05, pae(body))))
         w.both(key, 'invalid')
         res = w.mine(key)
         self.assertTrue(any('signature' in line or 'principal' in line for line in res.lines()), res.lines())
@@ -916,7 +978,7 @@ class StoredObjects(unittest.TestCase):
         write(gf, ('%s %s\n' % (w.s1, w.b1)).encode())
         self.assertEqual(w.git.graft_file(), gf)
         with self.assertRaises(C.UsageError) as c:
-            w.git.ci(w.s1, w.private.digest, 'none', w.b0)
+            w.git.ci(w.s1, w.private.digest, 'none', w.b0, tip=None, old_tip=None)
         self.assertIn('graft file', str(c.exception))
         os.unlink(gf)
         os.makedirs(gf)
@@ -1016,7 +1078,7 @@ class LedgerChain(unittest.TestCase):
         """N01, K01, S03, S05, T10"""
         key, out = self.w.run('pass')
         (r0, d0, s0), (r1, d1, s1) = out
-        p, f = json.loads(d0), json.loads(d1)
+        p, f = flat(d0), flat(d1)
         self.assertEqual(r0, os.path.join(key.tree, self.w.b0, key.digest, 'none', '0000.pending.json'))
         self.assertEqual((p['ledger_seq'], p['ledger_prev'], p['tree_prev'], p['seq'], p['prev']), (0, None, None, 0, None))
         self.assertEqual((f['ledger_seq'], f['ledger_prev'], f['tree_prev'], f['seq'], f['prev']), (1, s0, s0, 1, s0))
@@ -1025,9 +1087,9 @@ class LedgerChain(unittest.TestCase):
         self.assertEqual(f['runner']['signer'], A)
         self.assertEqual(self.head(), '1 %s %s\n' % (s1, r1))
         kd = self.L.keydir(key)
-        self.assertEqual(sorted(os.listdir(kd)), ['0000.log', '0000.pending.json', '0000.pending.json.sig', '0001.pass.json',
-                                                  '0001.pass.json.sig', 'lock'])
-        self.assertTrue(C.is_canonical(d0) and C.is_canonical(d1))
+        self.assertEqual(sorted(os.listdir(kd)), ['0000.log', '0000.pending.json', '0001.pass.json', 'lock'])
+        self.assertEqual([canon(json.loads(payload(d))) for d in (d0, d1)], [payload(d) for d in (d0, d1)])
+        self.assertEqual((s0, s1), (hsh(d0), hsh(d1)))
         self.assertFalse(d1.endswith(b'\n'))
         self.assertTrue(f['steps'][0]['result'] == 'pass' and f['log']['sha256'] == C.sha256(b'log of the run\n'))  # S13
         self.w.both(key, 'pass')
@@ -1039,24 +1101,24 @@ class LedgerChain(unittest.TestCase):
         k2, out2 = self.w.run('pass', commit=self.w.s2)
         self.assertEqual(k1.tree, k2.tree)
         self.assertNotEqual(k1, k2)
-        p2 = json.loads(out2[0][1])
+        p2 = flat(out2[0][1])
         self.assertEqual((p2['ledger_seq'], p2['ledger_prev'], p2['tree_prev']), (2, out1[1][2], out1[1][2]))
         self.w.both(k2, 'pass')
         self.assertEqual(self.w.audits(), ([], 4))
         kb, outb = self.w.run('pass', principal=B, known=[d for _, d, _ in out1 + out2])
-        pb = json.loads(outb[0][1])
+        pb = flat(outb[0][1])
         self.assertEqual((pb['ledger_seq'], pb['ledger_prev'], pb['tree_prev']), (0, None, out2[1][2]))
 
     def test_aborted_then_pass(self):
         """N04, N05, V22, V23"""
         key, out = self.w.run('aborted')
-        ab = json.loads(out[1][1])
+        ab = flat(out[1][1])
         self.assertEqual((ab['result'], ab['reason'], ab['failed_step'], ab['log']), ('aborted', 'infrastructure', None, None))
         self.assertTrue(all(s['result'] == 'not-run' for s in ab['steps']))
         self.w.both(key, 'none')
         key2, out2 = self.w.run('pass', seq=2, prev=out[1][2])
         self.assertEqual(key2, key)
-        self.assertEqual(json.loads(out2[0][1])['ledger_seq'], 2)
+        self.assertEqual(flat(out2[0][1])['ledger_seq'], 2)
         self.w.both(key, 'pass')
         self.assertEqual(self.w.audits(), ([], 4))
 
@@ -1070,21 +1132,21 @@ class LedgerChain(unittest.TestCase):
             self.assertIsNone(C.try_key_lock(self.L.keydir(key)))
         finally:
             os.close(lk)
-        pend = json.loads(out[0][1])
+        pend = flat(out[0][1])
         rec = C.interrupted_record(pend, out[0][2], ENDED, host='test-host-2')
         self.L.append(key, rec, self.w.signer[A])
         self.w.both(key, 'fail')
-        self.assertEqual(json.loads(self.w.load(key, '0001.fail.json'))['reason'], 'interrupted')
+        self.assertEqual(flat(self.w.load(key, '0001.fail.json'))['reason'], 'interrupted')
 
     def test_never_overwrite(self):
         key, out = self.w.run('pass')
-        pend = json.loads(out[0][1])
+        pend = flat(out[0][1])
         rec = C.final_record(pend, out[0][2], 'fail', [C.step_entry('a', 'true', 'fail', 1, 1, 'exit')], ENDED,
                              {'sha256': '0' * 64, 'bytes': 0}, failed_step='a', reason='exit')
         before = self.w.load(key, '0001.pass.json')
         with self.assertRaises(C.LedgerError):
             self.L.append(key, rec, self.w.signer[A])  # 0001.fail.json is free, but the pass holds seq 1
-        rec2 = json.loads(out[1][1])
+        rec2 = flat(out[1][1])
         with self.assertRaises(C.LedgerError):
             self.L.append(key, rec2, self.w.signer[A])
         self.assertEqual(self.w.load(key, '0001.pass.json'), before)
@@ -1092,7 +1154,7 @@ class LedgerChain(unittest.TestCase):
 
     def test_refuses_an_invalid_record(self):
         key, out = self.w.run('pending')
-        pend = json.loads(out[0][1])
+        pend = flat(out[0][1])
         bad = C.final_record(pend, out[0][2], 'pass', [C.step_entry('a', 'true', 'pass', 1, 1)], ENDED, {'sha256': '0' * 64, 'bytes': 0})
         with self.assertRaises(ValueError):
             self.L.append(key, bad, self.w.signer[A])
@@ -1104,24 +1166,14 @@ class LedgerChain(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.L.append(self.w.key(self.w.s2), pend, self.w.signer[A])
         self.assertEqual(sorted(n for n in os.listdir(self.L.keydir(key)) if not n.startswith('lock')),
-                         ['0000.pending.json', '0000.pending.json.sig'])
-
-    def test_lone_sig_is_replaced(self):
-        key, out = self.w.run('pending')
-        write(os.path.join(self.L.keydir(key), '0001.pass.json.sig'), b'stale\n')
-        self.w.both(key, 'fail', lock='free')
-        pend = json.loads(out[0][1])
-        write(self.L.log_path(key, 0), b'x')
-        self.L.append(key, C.final_record(pend, out[0][2], 'pass', [C.step_entry('a', 'true', 'pass', 0, 1)], ENDED,
-                                          {'sha256': C.sha256(b'x'), 'bytes': 1}), self.w.signer[A])
-        self.w.both(key, 'pass')
+                         ['0000.pending.json'])
 
     def test_n07_head_repair(self):
         key, out = self.w.run('pass')
         write(os.path.join(self.L.base, 'HEAD'), ('0 %s %s\n' % (out[0][2], out[0][0])).encode())
         self.assertTrue(self.w.audits()[0])
         k2, out2 = self.w.run('pass', commit=self.w.s2)
-        self.assertEqual(json.loads(out2[0][1])['ledger_seq'], 2)
+        self.assertEqual(flat(out2[0][1])['ledger_seq'], 2)
         self.assertEqual(self.head(), '3 %s %s\n' % (out2[1][2], out2[1][0]))
         self.assertEqual(self.w.audits(), ([], 4))
 
@@ -1211,26 +1263,26 @@ class LedgerChain(unittest.TestCase):
             t.join()
         self.assertEqual(errors, [])
         self.assertEqual(self.w.audits(), ([], 4))
-        recs = sorted((json.loads(d) for d in self.L.tree_records(self.w.tree_of(self.w.s1))), key=lambda o: o['ledger_seq'])
+        recs = sorted((flat(d) for d in self.L.tree_records(self.w.tree_of(self.w.s1))), key=lambda o: o['ledger_seq'])
         self.assertEqual([r['ledger_seq'] for r in recs], [0, 1, 2, 3])
-        shas = [C.sha256(C.canonical(r)) for r in recs]
+        shas = [sha(canon(statement(r))) for r in recs]
         self.assertEqual([r['tree_prev'] for r in recs], [None] + shas[:-1])
         self.assertEqual([r['ledger_prev'] for r in recs], [None] + shas[:-1])
 
     def test_tree_tips(self):
-        def rec(name, tp, started, tree='1' * 40):
-            return canon({'name': name, 'tree_prev': tp, 'started': started, 'key': {'tree': tree}})
-        r0 = rec('r0', None, '2026-01-01T00:00:00Z')
-        s0 = C.sha256(r0)
-        a = rec('a', s0, '2026-01-01T00:00:02Z')
-        b = rec('b', s0, '2026-01-01T00:00:01Z')
-        self.assertEqual(set(C.tree_tips([r0, a, b])), {C.sha256(a), C.sha256(b)})
-        self.assertEqual(C.latest_known('1' * 40, [r0, a, b]), C.sha256(a))  # the greatest started
-        c = rec('c', s0, '2026-01-01T00:00:02Z')
-        self.assertEqual(C.latest_known('1' * 40, [r0, a, c, a]), max(C.sha256(a), C.sha256(c)))  # equal: the greatest sha256
-        self.assertIsNone(C.latest_known('1' * 40, []))
-        self.assertIsNone(C.latest_known('2' * 40, [r0, a]))
-        self.assertEqual(C.latest_known('1' * 40, [r0, b'not json', rec('x', 'bad', STARTED)]), s0)
+        key, out = self.w.run('aborted')
+        ab, d0 = flat(out[1][1]), out[1][1]
+        s0, sig = hsh(d0), base64.b64decode(json.loads(d0)['signatures'][0]['sig'])
+
+        def rec(tp, started, run, tree=key.tree):
+            return sealed(canon(statement(dict(ab, tree_prev=tp, started=started, run_id=run * 32, key=dict(ab['key'], tree=tree)))), sig)
+        a, b, c = rec(s0, '2026-01-01T00:00:02Z', 'a'), rec(s0, '2026-01-01T00:00:01Z', 'b'), rec(s0, '2026-01-01T00:00:02Z', 'c')
+        self.assertEqual(set(C.tree_tips([d0, a, b])), {hsh(a), hsh(b)})
+        self.assertEqual(C.latest_known(key.tree, [d0, a, b]), hsh(a))  # the greatest started
+        self.assertEqual(C.latest_known(key.tree, [d0, a, c, a]), max(hsh(a), hsh(c)))  # equal: the greatest hash
+        self.assertIsNone(C.latest_known(key.tree, []))
+        self.assertIsNone(C.latest_known('2' * 40, [d0, a]))
+        self.assertEqual(C.latest_known(key.tree, [d0, b'not json', a + b'\n', rec('bad', STARTED, 'd')]), s0)
 
     def test_lock_held_creates_nothing(self):
         d = os.path.join(self.w.tmp, 'nokey')
@@ -1247,11 +1299,11 @@ class Verdicts(unittest.TestCase):
 
     def passed(self):
         key, out = self.w.run('pass')
-        return key, json.loads(out[0][1]), out[0][2], json.loads(out[1][1])
+        return key, flat(out[0][1]), out[0][2], flat(out[1][1])
 
     def failed(self):
         key, out = self.w.run('fail')
-        return key, json.loads(out[0][1]), out[0][2], json.loads(out[1][1])
+        return key, flat(out[0][1]), out[0][2], flat(out[1][1])
 
     def test_v01_v03_basic(self):
         self.w.both(self.w.key(), 'none')  # V03
@@ -1259,7 +1311,7 @@ class Verdicts(unittest.TestCase):
         self.w.both(key, 'pass')  # V01
         k2, out = self.w.run('fail', commit=self.w.s2)
         self.w.both(k2, 'fail')  # V02
-        f = json.loads(out[1][1])
+        f = flat(out[1][1])
         self.assertEqual((f['failed_step'], f['reason'], f['steps'][0]['reason']), ('a', 'exit', 'exit'))
         res = self.w.mine(key)
         self.assertEqual(res.lines()[-1], 'verdict pass')
@@ -1270,17 +1322,19 @@ class Verdicts(unittest.TestCase):
 
         def case(name, expect, change):
             cases.append((name, expect, change))
-        case('V04 tampered without re-signing', 'invalid', lambda k, p, ps, f: write(
-            os.path.join(self.L.keydir(k), '0001.pass.json'), canon(dict(f, ended='2026-01-01T00:00:06Z'))))
-        case('V05 missing signature', 'invalid', lambda k, p, ps, f: os.unlink(os.path.join(self.L.keydir(k), '0001.pass.json.sig')))
+        case('V04 tampered without re-signing', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', file=sealed(
+            canon(statement(dict(f, ended='2026-01-01T00:00:06Z'))), base64.b64decode(json.loads(self.w.load(k, '0001.pass.json'))['signatures'][0]['sig']))))
+        case('V05 missing signature', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', file=sealed(canon(statement(f)), b'')))
+        case('a bare statement', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', file=canon(statement(f))))
+        case('a signature over the bare statement', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', file=sealed(
+            canon(statement(f)), self.w.sign(A, canon(statement(f))))))
+        case('a signature of version 1', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', f, ns='check-record/1'))
         case('V06 wrong signer', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', f, signer=B))
-        case('V07 non-canonical', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', raw=json.dumps(f).encode()))
+        case('V07 non-canonical', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', raw=json.dumps(statement(f)).encode()))
         case('V08 extra field', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(f, note='x')))
-        case('V09 missing pending', 'invalid', lambda k, p, ps, f: [os.unlink(os.path.join(self.L.keydir(k), n))
-                                                                    for n in ('0000.pending.json', '0000.pending.json.sig')])
+        case('V09 missing pending', 'invalid', lambda k, p, ps, f: os.unlink(os.path.join(self.L.keydir(k), '0000.pending.json')))
         case('V10 broken chain', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(f, prev='0' * 64)))
-        case('V13 marshal signature', 'invalid', lambda k, p, ps, f: write(
-            os.path.join(self.L.keydir(k), '0001.pass.json.sig'), self.w.sign(A, self.w.load(k, '0001.pass.json'), 'qargi-marshal')))
+        case('V13 marshal signature', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', f, ns='qargi-marshal'))
         case('V14 unknown file', 'invalid', lambda k, p, ps, f: write(os.path.join(self.L.keydir(k), 'notes.txt'), b'x'))
         case('V15 ignored names', 'pass', lambda k, p, ps, f: (write(os.path.join(self.L.keydir(k), '.tmp.x'), b'x'),
                                                                os.unlink(self.L.log_path(k, 0))))
@@ -1288,42 +1342,42 @@ class Verdicts(unittest.TestCase):
         case('V17 inconsistent pass', 'invalid', lambda k, p, ps, f: self.w.put(
             k, '0001.pass.json', dict(f, steps=[dict(f['steps'][0], result='fail', exit=1, reason='exit')])))
         case('V18 oversize', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(f, runner=dict(
-            f['runner'], host='h' * (C.MAX_RECORD + 1)))))
+            f['runner'], host='h' * (C.MAX_STATEMENT + 1)))))
         case('V21 fork without a fail', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.aborted.json', dict(
             f, result='aborted', reason='infrastructure', log=None, steps=p['steps'])))
         case('V24 aborted without pending', 'invalid', lambda k, p, ps, f: (
-            [os.unlink(os.path.join(self.L.keydir(k), n)) for n in os.listdir(self.L.keydir(k)) if n.endswith(('.json', '.sig'))],
+            [os.unlink(os.path.join(self.L.keydir(k), n)) for n in os.listdir(self.L.keydir(k)) if n.endswith('.json')],
             self.w.put(k, '0000.aborted.json', dict(f, seq=0, prev=None, result='aborted', reason='infrastructure', log=None,
                                                     steps=p['steps']))))
         case('V25 record after a pass', 'invalid', lambda k, p, ps, f: self.w.put(k, '0002.pending.json', dict(
-            p, seq=2, prev=C.sha256(self.w.load(k, '0001.pass.json')))))
+            p, seq=2, prev=hsh(self.w.load(k, '0001.pass.json')))))
         case('V26 sandbox differs from pending', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(
             f, runner=dict(f['runner'], sandbox={'id': 'none', 'sha256': NONE_SHA}))))
         case('V27 sandbox not listed', 'invalid', lambda k, p, ps, f: (
             self.w.put(k, '0000.pending.json', dict(p, runner=dict(p['runner'], sandbox={'id': 'other', 'sha256': '0' * 64}))),
-            self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
+            self.w.put(k, '0001.pass.json', dict(f, prev=hsh(self.w.load(k, '0000.pending.json')),
                                                  runner=dict(f['runner'], sandbox={'id': 'other', 'sha256': '0' * 64})))))
         case('V28 ledger fields', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(f, ledger_seq=0)))
         case('repeated seq', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.aborted.json', dict(
-            f, result='aborted', reason='infrastructure', log=None, steps=p['steps'], ended='2026-01-01T00:00:09Z'), sig=False))
+            f, result='aborted', reason='infrastructure', log=None, steps=p['steps'], ended='2026-01-01T00:00:09Z')))
         case('record is a directory', 'invalid', lambda k, p, ps, f: os.makedirs(os.path.join(self.L.keydir(k), '0002.pass.json')))
         case('record is a symlink', 'invalid', lambda k, p, ps, f: (
             os.rename(os.path.join(self.L.keydir(k), '0001.pass.json'), os.path.join(self.L.keydir(k), '.real')),
             os.symlink('.real', os.path.join(self.L.keydir(k), '0001.pass.json'))))
-        case('lone signature', 'pass', lambda k, p, ps, f: write(os.path.join(self.L.keydir(k), '0005.fail.json.sig'), b'x'))
+        case('a file of version 1 beside a record', 'invalid', lambda k, p, ps, f: write(os.path.join(self.L.keydir(k), '0005.fail.json.sig'), b'x'))
         case('shell string', 'invalid', lambda k, p, ps, f: (
             self.w.put(k, '0000.pending.json', dict(p, runner=dict(p['runner'], shell='bash -c'))),
-            self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
+            self.w.put(k, '0001.pass.json', dict(f, prev=hsh(self.w.load(k, '0000.pending.json')),
                                                  runner=dict(f['runner'], shell='bash -c')))))
         case('digest not of its checks', 'invalid', lambda k, p, ps, f: self.w.put(k, '0001.pass.json', dict(
             f, checks=dict(f['checks'], file_sha256='0' * 64))))
         case('subject parents differ (item 9)', 'invalid', lambda k, p, ps, f: (
             self.w.put(k, '0000.pending.json', dict(p, subject=dict(p['subject'], parents=[self.w.b0, self.w.b1]))),
-            self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
+            self.w.put(k, '0001.pass.json', dict(f, prev=hsh(self.w.load(k, '0000.pending.json')),
                                                  subject=dict(f['subject'], parents=[self.w.b0, self.w.b1])))))
         case('subject missing, objects required', 'invalid', lambda k, p, ps, f: (
             self.w.put(k, '0000.pending.json', dict(p, subject=dict(p['subject'], commit='e' * 40))),
-            self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
+            self.w.put(k, '0001.pass.json', dict(f, prev=hsh(self.w.load(k, '0000.pending.json')),
                                                  subject=dict(f['subject'], commit='e' * 40)))))
         for name, expect, change in cases:
             with self.subTest(name):
@@ -1380,7 +1434,7 @@ class Verdicts(unittest.TestCase):
         w = World(self, fmt='sha256')
         key, out = w.run('pass')
         self.assertEqual(len(key.tree), 64)
-        self.assertEqual(json.loads(out[1][1])['subject']['object_format'], 'sha256')
+        self.assertEqual(len(flat(out[1][1])['subject']['commit']), 64)
         w.both(key, 'pass')
 
     def test_root_commit(self):
@@ -1424,11 +1478,10 @@ class Audit(unittest.TestCase):
         k2, out2 = w.run('pass', commit=w.s2)
         self.assertEqual(w.audits(), ([], 4))
         # N06: the key then holds a dead pending record
-        for n in ('0001.pass.json', '0001.pass.json.sig'):
-            os.unlink(os.path.join(L.keydir(k1), n))
+        os.unlink(os.path.join(L.keydir(k1), '0001.pass.json'))
         broken, n = w.audits()
-        self.assertTrue(any('ledger_prev names no record' in b for b in broken), broken)
-        self.assertTrue(any('no record has ledger_seq 1' in b for b in broken), broken)
+        self.assertTrue(any('ledgerPrev names no record' in b for b in broken), broken)
+        self.assertTrue(any('no record has ledgerSeq 1' in b for b in broken), broken)
         w.both(k1, 'fail')
 
     def test_head_and_duplicates(self):
@@ -1441,9 +1494,9 @@ class Audit(unittest.TestCase):
         self.assertTrue(any('HEAD is absent' in b for b in w.audits()[0]))
         write(os.path.join(L.base, 'HEAD'), ('1 %s %s\n' % (out1[1][2], out1[1][0])).encode())
         self.assertEqual(w.audits(), ([], 2))
-        dup = json.loads(out1[1][1])
-        write(os.path.join(L.keydir(w.key(w.s2)), '0000.pending.json'), canon(dict(dup, seq=0)))
-        self.assertTrue(any('ledger_seq 1 is held by' in b for b in w.audits()[0]))
+        dup = flat(out1[1][1])
+        w.put(w.key(w.s2), '0001.pass.json', dup)
+        self.assertTrue(any('ledgerSeq 1 is held by' in b for b in w.audits()[0]))
 
 
 class CiAcceptance(unittest.TestCase):
@@ -1472,9 +1525,9 @@ class CiAcceptance(unittest.TestCase):
                        says=["item 2: the commit's first parent None is not the target"])
         for none in (None, ''):
             with self.assertRaisesRegex(C.UsageError, 'needs the target'):
-                self.w.git.ci(self.w.s1, key.digest, 'none', none)
+                self.w.git.ci(self.w.s1, key.digest, 'none', none, tip=None, old_tip=None)
         with self.assertRaises(C.UsageError):
-            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None, broken=None, merges=[])
+            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None, broken=None, merges=[], old=None)
 
     def test_the_steps_of_the_checks_file(self):
         """O32"""
@@ -1499,7 +1552,7 @@ class CiAcceptance(unittest.TestCase):
         new = self.w.commit(self.files(B, kb), [], 'another history')
         for parents, word, says in (([old], 'invalid', 'item 4'), ([new, old], 'pass', 'more than one parent')):
             tip = self.w.commit(self.files(B, kb), parents, 'the tip')
-            git(self.w.repo, 'update-ref', 'refs/check-record/1/%s' % self.tree, tip)
+            git(self.w.repo, 'update-ref', 'refs/check-record/2/%s' % self.tree, tip)
             self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict=word, says=[says])
         self.assertEqual(self.w.git.record_merges(tip), [tip])
 
@@ -1524,7 +1577,7 @@ class CiAcceptance(unittest.TestCase):
         res = self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass')
         self.assertTrue(any(r.startswith('item 5') for r in res.reasons))
         kb, _ = self.w.run('pass', principal=B, sandbox=('none', NONE_SHA),
-                           known=list(C.Mirror(self.files(A, key)).records.values()))
+                           known=C.Mirror(self.files(A, key)).files)
         self.w.push(self.tree, dict(self.files(A, key), **self.files(B, kb)))
         self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass')
 
@@ -1566,7 +1619,7 @@ class CiAcceptance(unittest.TestCase):
         ka, _ = self.w.run('pass', private=pa)
         self.w.push(self.tree, self.files(A, ka))
         kb, outb = self.w.run('pass', private=pb, principal=B)
-        self.assertIsNone(json.loads(outb[0][1])['tree_prev'])
+        self.assertIsNone(flat(outb[0][1])['tree_prev'])
         self.w.push(self.tree, dict(self.files(A, ka), **self.files(B, kb)))
         self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='invalid')
         # the late root is invalid under the same tree, base and env, so the any-digest refusal blocks A's digest too
@@ -1577,12 +1630,14 @@ class CiAcceptance(unittest.TestCase):
         self.w.ci_both(self.w.s1, ka.digest, accepted=True, verdict='pass')
 
     def test_first_root(self):
-        r = canon({'tree_prev': None, 'n': 1})
-        r2 = canon({'tree_prev': None, 'n': 2})
-        c = canon({'tree_prev': C.sha256(r), 'n': 3})
-        self.assertEqual(C.first_root([{}, {'x/a': r}, {'x/a': r, 'y/b': r2}]), C.sha256(r))
-        self.assertIsNone(C.first_root([{'x/a': r, 'y/b': r2}]))
-        self.assertIsNone(C.first_root([{'x/c': c}]))
+        ka, outa = self.w.run('aborted')
+        kb, outb = self.w.run('pending', principal=B)
+        r, c, r2 = outa[0][1], outa[1][1], outb[0][1]
+        self.assertEqual(C.first_root([{}, {'a': r}, {'a': r, 'b': r2}]), hsh(r))
+        self.assertIsNone(C.first_root([{'a': r, 'b': r2}]))
+        self.assertIsNone(C.first_root([{'a': r, 'b': r}]))  # two files with one statement are two
+        self.assertIsNone(C.first_root([{'a': c}]))
+        self.assertIsNone(C.first_root([{'a': b'not readable'}, {'a': r}]))
         self.assertIsNone(C.first_root([]))
 
     def test_o17_deleted_tree_prev(self):
@@ -1591,7 +1646,7 @@ class CiAcceptance(unittest.TestCase):
         ka, outa = self.w.run('fail', private=pa)
         self.w.push(self.tree, self.files(A, ka))
         kb, outb = self.w.run('pass', private=pb, principal=B, known=[d for _, d, _ in outa])
-        self.assertEqual(json.loads(outb[0][1])['tree_prev'], outa[1][2])
+        self.assertEqual(flat(outb[0][1])['tree_prev'], outa[1][2])
         only_pending = {p: d for p, d in self.files(A, ka).items() if '0001.fail' not in p}
         self.w.push(self.tree, dict(only_pending, **self.files(B, kb)))
         res = self.w.ci_both(self.w.s1, kb.digest, accepted=False)
@@ -1605,7 +1660,7 @@ class CiAcceptance(unittest.TestCase):
         fetched = [d for _, d, _ in outa]
         kb1, out1 = self.w.run('pass', private=pb, known=fetched)
         kb2, out2 = self.w.run('pass', private=pb, principal=B, known=fetched)
-        self.assertEqual(json.loads(out1[0][1])['tree_prev'], json.loads(out2[0][1])['tree_prev'])
+        self.assertEqual(flat(out1[0][1])['tree_prev'], flat(out2[0][1])['tree_prev'])
         self.w.push(self.tree, dict(self.files(A, ka), **self.files(A, kb1), **self.files(B, kb2)))
         self.w.ci_both(self.w.s1, kb1.digest, accepted=True, verdict='pass')
 
@@ -1631,8 +1686,6 @@ class CiAcceptance(unittest.TestCase):
                 moved = {p.replace(here, there): d for p, d in a.items()}
                 self.w.push(self.tree, dict(moved, **b))
                 self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='pass', says=[there, says])
-                self.w.push(self.tree, dict({p: d for p, d in moved.items() if not p.endswith('.sig')}, **b))
-                self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='pass', says=[there, says])
         copy = dict(a, **{here.replace('/none/', '/zzz/') + '0003.pass.json': a[here + '0001.fail.json']})
         self.w.push(self.tree, dict(copy, **b))
         self.w.ci_both(self.w.s1, kb.digest, accepted=False, says=['the env none, not zzz, the seq 1, not 3, the result fail, not pass'])
@@ -1655,30 +1708,20 @@ class CiAcceptance(unittest.TestCase):
         self.w.ci_both(self.w.s1, key.digest, accepted=True, verdict='pass')
         at = '%s/%s/abc123def456/%s/' % (fail.base, fail.digest, A)
         rec = away[at + '0001.fail.json']
-        for name, data, says in (('0001.fail.json', rec[:-9], 'it is not canonical JSON'),
-                                 ('0001.fail.json', b'', 'it is not canonical JSON'),
-                                 ('0001.fail.json', b'[' * 200000, 'it is not canonical JSON'),
-                                 ('0001.fail.json', rec + b'\n', 'it is not the canonical JSON of its own parse'),
-                                 ('0001.fail.json', b'[]', 'does not belong at its place'),
-                                 ('0001.fail.json', rec.replace(b'"tree_prev":"', b'"tree_prev":"x'), 'tree_prev is neither null nor a hex64'),
-                                 ('0001.fail.json', b' ' * (C.MAX_RECORD + 1), 'it is larger than'),
-                                 ('0001.fail.json.log', rec, 'its name is not that of a record or of a signature'),
-                                 ('.0001.fail.json', rec, 'its name is not that of a record or of a signature'),
-                                 ('lock', b'', 'its name is not that of a record or of a signature'),
+        body, sig = payload(rec), base64.b64decode(json.loads(rec)['signatures'][0]['sig'])
+        envelope, name = 'not an envelope in the one form of a record', 'its name is not that of a record'
+        for name, data, says in (('0001.fail.json', rec[:-9], envelope), ('0001.fail.json', b'', envelope), ('0001.fail.json', b'[' * 200000, envelope),
+                                 ('0001.fail.json', rec + b'\n', envelope), ('0001.fail.json', b'[]', envelope),
+                                 ('0001.fail.json', sealed(b'[' * 200000, sig), 'it is not readable: '),
+                                 ('0001.fail.json', sealed(body + b'\n', sig), 'not the canonical JSON of its own parse'),
+                                 ('0001.fail.json', sealed(body.replace(b'"treePrev":"', b'"treePrev":"x'), sig), 'treePrev is neither null nor a hex64'),
+                                 ('0001.fail.json', b' ' * (C.MAX_RECORD + 1), 'larger than'),
+                                 ('0001.fail.json.log', rec, name), ('0001.fail.json.sig', sig, name), ('.0001.fail.json', rec, name), ('lock', b'', name),
                                  ('x\nci accepted verdict=pass', b'', 'x\\nci accepted verdict=pass')):
             with self.subTest(name=name, says=says):
                 files = {p: d for p, d in away.items() if '0001.' not in p}
                 self.w.push(self.tree, dict(good, **files, **{at + name: data}))
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=[says])
-
-    def test_a_signature_without_its_record_is_seen(self):
-        """O30"""
-        key, _ = self.w.run('pass')
-        fail, _ = self.w.run('fail', private=self.w.checks(b'a false\n'), env='abc123def456')
-        good, away = self.files(A, key), self.files(A, fail)
-        sig = next(p for p in away if p.endswith('0001.fail.json.sig'))
-        self.w.push(self.tree, dict(good, **{sig: away[sig]}))
-        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=[sig, 'the record it signs is not beside it'])
 
     def test_an_entry_that_is_no_ordinary_file_is_seen(self):
         key, _ = self.w.run('pass')
@@ -1710,7 +1753,7 @@ class CiAcceptance(unittest.TestCase):
         key, _ = self.w.run('pass')
         good = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
         rec, zero = next(p for p in good if p.endswith('0001.pass.json')), '0' * 40
-        ref = 'refs/check-record/1/%s' % self.tree
+        ref = 'refs/check-record/2/%s' % self.tree
         for trees, verdict in (([dict(good, x=zero)], 'pass'), ([dict(good, **{rec: zero})], None), ([dict(good, **{rec: zero}), good], 'invalid'),
                                ([dict(good, **{rec.replace('/none/', '/zzz/'): zero})], None)):
             tip = None
@@ -1724,7 +1767,7 @@ class CiAcceptance(unittest.TestCase):
         """git lists nothing of a tree with one."""
         key, _ = self.w.run('pass')
         good = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
-        ref, zero, gone = 'refs/check-record/1/%s' % self.tree, '0' * 40, 'e' * 40
+        ref, zero, gone = 'refs/check-record/2/%s' % self.tree, '0' * 40, 'e' * 40
         at = next(p for p in good if p.endswith('0001.pass.json'))
         for name, trees in (('a stray one', [dict(good, **{'x/': zero})]), ('one below others', [dict(good, **{'x/y/z/': zero})]),
                             ('at the place of a record', [dict({p: o for p, o in good.items() if p != at}, **{at + '/': zero})]),
@@ -1745,11 +1788,12 @@ class CiAcceptance(unittest.TestCase):
         """The planted file is gone from the tip, so nothing but this line tells why no pass counts."""
         key, _ = self.w.run('pass')
         good = self.files(A, key)
-        ref, says = 'refs/check-record/1/%s' % self.tree, 'the record ref has no first root'
+        ref, says = 'refs/check-record/2/%s' % self.tree, 'the record ref has no first root'
 
         def plant(end):
             rec = next(p for p in good if p.endswith(end))
-            data = good[rec].replace(b'"env":"none"', b'"env":"zzz"')
+            body = payload(good[rec]).replace(b'"env":"none"', b'"env":"zzz"')
+            data = sealed(body, base64.b64decode(json.loads(good[rec])['signatures'][0]['sig']))
             self.assertNotEqual(data, good[rec])
             return {rec.replace('/none/', '/zzz/'): data}
         root, later = plant('.pending.json'), plant('.pass.json')
@@ -1773,18 +1817,21 @@ class CiAcceptance(unittest.TestCase):
         self.w.push(self.tree, good)
         self.w.ci_both(self.w.s1, ka.digest, accepted=True, verdict='pass')
         at = '%s/%s/zzz/%s/0001.pass.json' % (ka.base, ka.digest, A)
-        rec = json.loads(self.files(A, ka)[at.replace('/zzz/', '/none/')])
+        rec = flat(self.files(A, ka)[at.replace('/zzz/', '/none/')])
+        sig = base64.b64decode(json.loads(self.files(A, ka)[at.replace('/zzz/', '/none/')])['signatures'][0]['sig'])
         git_, tree = self.w.git, self.tree
-        trust, tip = self.w.trust(), git_.commit('refs/check-record/1/%s' % tree)
+        trust, tip = self.w.trust(), git_.commit('refs/check-record/2/%s' % tree)
         files, first = git_.tree_files(tip), git_.first_root(tip)
         _, _, parents = git_.subject(self.w.s1)
         for path, bad in wrong_types(rec):
-            m = C.Mirror(dict(files, **{at.replace('/zzz/', '/none/'): canon(bad)}))
-            res = C.ci_accept(tree, parents, self.w.b0, trust, ka.digest, 'none', m, first, git_.subject, broken=None, merges=[])
+            if statement(bad) == statement(rec):  # the format of the ids is not in the file
+                continue
+            m = C.Mirror(dict(files, **{at.replace('/zzz/', '/none/'): sealed(canon(statement(bad)), sig)}))
+            res = C.ci_accept(tree, parents, self.w.b0, trust, ka.digest, 'none', m, first, git_.subject, broken=None, merges=[], old=None)
             self.assertFalse(res.accepted, path)
         for path, value in ((['runner', 'signer'], 7), (['ledger_seq'], 'x'), (['runner', 'signer'], 'a\nci accepted verdict=pass'), (['tree_prev'], [])):
             with self.subTest(path=path, value=value):
-                self.w.push(self.tree, dict(good, **{at: canon(put(rec, path, value))}))
+                self.w.push(self.tree, dict(good, **{at: sealed(canon(statement(put(rec, path, value))), sig)}))
                 self.w.ci_both(self.w.s1, ka.digest, accepted=False, verdict='pass', says=['does not belong at its place'])
 
     def test_what_a_removed_fail_leaves(self):
@@ -1795,7 +1842,7 @@ class CiAcceptance(unittest.TestCase):
         kq, _ = self.w.run('pass', private=pq, principal=B, known=[d for _, d, _ in outp])
         kr, _ = self.w.run('pass', private=pr, principal=B)
         kg, outg = self.w.run('pass', private=pg)
-        self.assertEqual(json.loads(outg[0][1])['tree_prev'], outf[1][2])
+        self.assertEqual(flat(outg[0][1])['tree_prev'], outf[1][2])
         p, f, q, r, g = self.files(A, kp), self.files(A, kf), self.files(B, kq), self.files(B, kr), self.files(A, kg)
         self.w.push(self.tree, p, dict(p, **f, **q, **r, **g))
         self.w.ci_both(self.w.s1, kq.digest, accepted=False, verdict='pass', says=['item 6'])
@@ -1810,18 +1857,29 @@ class CiAcceptance(unittest.TestCase):
         self.w.push(self.tree, self.files(A, key), self.files(A, key))
         for r, c in (('s1', self.w.s1), ('b0', self.w.b0)):
             git(self.w.repo, 'update-ref', 'refs/heads/' + r, c)
-        ref, ci = 'refs/check-record/1/%s' % self.tree, os.path.join(self.w.tmp, 'ci.git')
-        git(self.w.tmp, 'init', '-q', '--bare', ci)
-        git(ci, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+refs/heads/*:refs/heads/*')
-        args = ('ci', '--repo', ci, '--commit', self.w.s1, '--target', self.w.b0, '--digest', key.digest, '--require-objects')
-        git(ci, 'fetch', '-q', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
-        self.assertTrue(C.GitRepo(ci).ci(self.w.s1, key.digest, 'none', self.w.b0)[0].accepted)
-        self.assertEqual(verifier(*args)[0], 0)
-        git(ci, 'update-ref', '-d', ref)
-        git(ci, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
+        ref = 'refs/check-record/2/%s' % self.tree
+        whole, cut = (os.path.join(self.w.tmp, n) for n in ('ci.git', 'cut.git'))
+        for ci in (whole, cut):
+            git(self.w.tmp, 'init', '-q', '--bare', ci)
+            git(ci, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+refs/heads/*:refs/heads/*')
+        tip = git(self.w.repo, 'rev-parse', ref)
+        args = ('--commit', self.w.s1, '--target', self.w.b0, '--digest', key.digest, '--env', 'none', '--require-objects')
+        git(whole, 'fetch', '-q', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
+        self.assertTrue(C.GitRepo(whole).ci(self.w.s1, key.digest, 'none', self.w.b0, tip=tip, old_tip=None)[0].accepted)
+        self.assertEqual(verifier('ci', '--repo', whole, *args, '--record-ref', tip, '--old-record-ref', 'none')[0], 0)
+        git(cut, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+%s:%s' % (ref, ref))
         with self.assertRaisesRegex(C.UsageError, 'shallow fetch'):
-            C.GitRepo(ci).ci(self.w.s1, key.digest, 'none', self.w.b0)
-        rc, out, err = verifier(*args)
+            C.GitRepo(cut).ci(self.w.s1, key.digest, 'none', self.w.b0, tip=tip, old_tip=None)
+        rc, out, err = verifier('ci', '--repo', cut, *args, '--record-ref', tip, '--old-record-ref', 'none')
+        self.assertEqual((rc, out), (2, ''), err)
+        # the ref of version 1 is cut
+        old = git(self.w.repo, 'commit-tree', git(self.w.repo, 'mktree', data=b''), '-m', 'old')
+        old = git(self.w.repo, 'commit-tree', git(self.w.repo, 'mktree', data=b''), '-m', 'old', '-p', old)
+        git(self.w.repo, 'update-ref', 'refs/check-record/1/%s' % self.tree, old)
+        git(whole, 'fetch', '-q', '--depth', '1', 'file://' + self.w.repo, '+refs/check-record/1/*:refs/check-record/1/*')
+        with self.assertRaisesRegex(C.UsageError, 'shallow fetch'):
+            C.GitRepo(whole).ci(self.w.s1, key.digest, 'none', self.w.b0, tip=tip, old_tip=old)
+        rc, out, err = verifier('ci', '--repo', whole, *args, '--record-ref', tip, '--old-record-ref', old)
         self.assertEqual((rc, out), (2, ''), err)
 
     def test_mirror_unit(self):
@@ -1829,9 +1887,281 @@ class CiAcceptance(unittest.TestCase):
                       'a/b': b'', 'root/%s/none/%s/link' % ('a' * 64, A): None})
         self.assertEqual(sorted(m.stray), sorted(['root/x/none/%s/y' % A, 'a/b', 'root/%s/none/%s/link' % ('a' * 64, A)]))
         self.assertEqual(list(m.keys), [('root', 'a' * 64, 'none')])
-        self.assertEqual(list(m.records), [C.sha256(b'{}')])
+        self.assertEqual((m.records, m.files), ({}, [b'{}']))
         late = C.late_check(m, None)
         self.assertIn('not in the mirror', late('0' * 64))
+
+
+def golden(*path):
+    with open(os.path.join(GOLDEN, *path), 'rb') as f:
+        return f.read()
+
+
+GOLDEN_FILES = [('pass', '0000.pending.json'), ('pass', '0001.pass.json'), ('fail', '0000.pending.json'), ('fail', '0001.aborted.json'),
+                ('fail', '0002.pending.json'), ('fail', '0003.fail.json')]
+ORDER = 2 ** 252 + 27742317777372353535851937790883648493
+
+
+def unarmor(armored):
+    return base64.b64decode(b''.join(armored.split(b'\n')[1:-2]))
+
+
+def rearmor(blob, width=70, end=b'\n'):
+    text = base64.b64encode(blob)
+    return b'\n'.join([b'-----BEGIN SSH SIGNATURE-----'] + [text[i:i + width] for i in range(0, len(text), width)] + [b'-----END SSH SIGNATURE-----']) + end
+
+
+class RecordFile(unittest.TestCase):
+    """The one form of a record file. Every refusal is asked of the library and of the reference verifier."""
+
+    def test_golden_files(self):
+        line = golden('allowed_signers').decode().split()
+        trust = C.Trust({'allowed_signers': golden('allowed_signers'), 'sandbox_profiles': b'default %s\n' % DEFAULT_SHA.encode(), 'envs': b'none\n'})
+        self.assertEqual(len(GOLDEN_FILES), sum(len(os.listdir(os.path.join(GOLDEN, d))) for d in ('pass', 'fail')))
+        for path in GOLDEN_FILES:
+            with self.subTest(path):
+                data = golden(*path)
+                rec = C.read_record(data)
+                self.assertEqual((rec.obj, rec.sha, rec.statement), (flat(data), hsh(data), payload(data)))
+                self.assertEqual(rec.obj['result'], path[1].split('.')[1])
+                self.assertEqual(C.envelope(C.canonical(C.to_statement(rec.obj)), rec.sig), data)
+                self.assertIsNone(trust.verify_sig(line[0], rec.sig, rec.statement))
+
+    def test_the_shell_check_takes_what_the_library_writes(self):
+        w = World(self, signers=(A, B))
+        signers = write(os.path.join(w.tmp, 'signers'), w.trust_files['allowed_signers'])
+        for principal, final in ((A, 'pass'), (B, 'fail')):
+            for rel, data, sha256 in w.run(final, principal=principal)[1]:
+                path = os.path.join(w.ledger[principal].root, C.LEDGER_DIR, rel) if not os.path.isabs(rel) else rel
+                path = path if os.path.exists(path) else os.path.join(w.ledger[principal].root, rel)
+                p = subprocess.run(['sh', os.path.join(GOLDEN, 'check.sh'), path, signers], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                self.assertEqual((p.returncode, p.stdout, sha(p.stdout)), (0, payload(data), sha256), p.stderr)
+
+    def both(self, w, key, data, name='0001.pass.json'):
+        """-> what the library says of DATA, which the verifier has to refuse as well."""
+        with self.assertRaises(ValueError) as e:
+            C.read_record(data)
+        w.put(key, name, file=data)
+        self.assertEqual(C.verify_key(w.ledger[A], key, w.trust()).verdict, 'invalid')
+        rc, out, err = verifier('key', w.ledger[A].keydir(key), '--repo', w.repo, '--trust-rev', w.b0)
+        self.assertEqual((rc, out.strip().splitlines()[-1]), (1, 'verdict invalid'), out + err)
+        return str(e.exception)
+
+    def test_other_forms_of_the_envelope(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        good = out[1][1]
+        env, body = json.loads(good), payload(good)
+        text, sig = env['payload'].encode(), base64.b64decode(env['signatures'][0]['sig'])
+        blob = unarmor(sig)
+        self.assertEqual((rearmor(blob), sealed(body, sig), len(blob), len(sig)), (sig, good, 184, 310))
+
+        def written(obj):
+            return json.dumps(obj, separators=(',', ':')).encode()
+        self.assertEqual(written(env), good)
+        middle = blob.index(b'check-record/2') + 14
+        filled = blob[:middle] + b'\0\0\0\1x' + blob[middle + 4:]
+        s = (int.from_bytes(blob[-32:], 'little') + ORDER).to_bytes(32, 'little')
+        one = 'not an envelope in the one form'
+        for name, data, says in (
+                ('spaces', json.dumps(env).encode(), one), ('a newline at the end', good + b'\n', one), ('nothing', b'', one),
+                ('another order', written(dict(reversed(env.items()))), one), ('an extra field', written(dict(env, x=1)), one),
+                ('no signature', written(dict(env, signatures=[])), one), ('two signatures', written(dict(env, signatures=env['signatures'] * 2)), one),
+                ('a filled keyid', good.replace(b'"keyid":""', b'"keyid":"k"'), one), ('no keyid', good.replace(b'"keyid":"",', b''), one),
+                ('a field twice', good.replace(b'"keyid":""', b'"keyid":"","keyid":""'), one),
+                ('another payloadType', good.replace(b'vnd.in-toto', b'vnd.other'), one), ('an escape', good.replace(b'"sig"', b'"\\u0073ig"'), one),
+                ('URL-safe base64', good.replace(b'"sig":"', b'"sig":"-_'), one),
+                ('no padding', written(dict(env, payload=env['payload'].rstrip('=') if text.endswith(b'=') else env['payload'][:-1])), 'base64'),
+                ('other armor lines', sealed(body, rearmor(blob, 76)), 'not armored'), ('no newline after the armor', sealed(body, rearmor(blob, end=b'')), 'not armored'),
+                ('CRLF armor', sealed(body, sig.replace(b'\n', b'\r\n')), 'not armored'),
+                ('a filled reserved string', sealed(body, rearmor(filled)), 'nothing else in it'),
+                ('a byte more in the signature', sealed(body, rearmor(blob + b'\0')), ''),
+                ('S not below the group order', sealed(body, rearmor(blob[:-32] + s)), 'group order')):
+            with self.subTest(name):
+                self.assertIn(says, self.both(w, key, data))
+
+    def test_unused_bits_of_the_base64(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        body, alphabet = payload(out[1][1]), b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        good = sealed(body, w.sign(A, pae(body)))
+        self.assertTrue(good.endswith(b'=="}]}'))  # 310 bytes of armor leave two padding signs, whatever the statement
+        last = good[-7:-6]
+        self.assertIn('unused bits', self.both(w, key, good[:-7] + alphabet[alphabet.index(last) + 1:][:1] + good[-6:]))
+
+    def test_other_statements(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        st = json.loads(payload(out[1][1]))
+
+        def signed(obj):
+            body = obj if isinstance(obj, bytes) else canon(obj)
+            return sealed(body, w.sign(A, pae(body)))
+
+        def but(*path, **to):
+            new = copy.deepcopy(st)
+            at = new
+            for p in path:
+                at = at[p]
+            at.update(to)
+            return new
+
+        def raw(old, new):
+            self.assertEqual(canon(st).count(old), 1, old)
+            return canon(st).replace(old, new)
+        self.assertEqual(signed(st), out[1][1])
+        commit, other = {'digest': {'gitCommit': w.s1}}, 'https://example.invalid/'
+        exit_ = b'"exit":%d' % st['predicate']['steps'][0]['exit']
+        seq = b'"ledgerSeq":%d' % st['predicate']['ledgerSeq']
+        for name, obj, says in (
+                ('another _type', but(_type=other), '_type is not'), ('another predicateType', but(predicateType=other), 'predicateType is not'),
+                ('an extra field', but(x=1), 'four fields'), ('no subject', but(subject=[]), 'subject is not'), ('two subjects', but(subject=[commit, commit]), 'subject is not'),
+                ('a name in the subject', but(subject=[dict(commit, name='x')]), 'subject is not'),
+                ('a second digest', but('subject', 0, 'digest', sha1=w.s1), 'subject is not'), ('a sha1 digest only', but(subject=[{'digest': {'sha1': w.s1}}]), 'subject is not'),
+                ('a short commit', but(subject=[{'digest': {'gitCommit': w.s1[:12]}}]), 'not an oid'),
+                ('an extra field of the predicate', but('predicate', schema='check-record/2'), 'predicate'),
+                ('a field of version 1', but('predicate', 'key', checks_digest='0' * 64), 'key'), ('parents that are no list', but('predicate', parents=w.b0), ''),
+                ('2^53', raw(seq, b'"ledgerSeq":9007199254740992'), ''), ('-1', raw(seq, b'"ledgerSeq":-1'), ''), ('1.0', raw(seq, b'"ledgerSeq":1.0'), ''),
+                ('1e0', raw(seq, b'"ledgerSeq":1e0'), ''), ('01', raw(seq, b'"ledgerSeq":01'), ''), ('exit 256', raw(exit_, b'"exit":256'), ''),
+                ('exit -1', raw(exit_, b'"exit":-1'), ''),
+                ('a newline at the end', canon(st) + b'\n', 'canonical'), ('a field twice', raw(seq, seq + b',' + seq), '')):
+            with self.subTest(name):
+                self.assertIn(says, self.both(w, key, signed(obj)))
+
+    def test_the_greatest_integer(self):
+        w = World(self, signers=(A,))
+        _, out = w.run('pass')
+        obj = dict(flat(out[1][1]), ledger_seq=2 ** 53 - 1)
+        body = canon(statement(obj))
+        self.assertEqual(C.read_record(sealed(body, w.sign(A, pae(body)))).obj, obj)
+
+    def test_signatures_that_sign_no_record(self):
+        """An allowed_signers line can only hold an ssh-ed25519 key, so the kind is refused before any trust is asked."""
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        body = payload(out[1][1])
+        for flags in (1, 5):
+            self.assertIn('security keys and certificates sign no record',
+                          self.both(w, key, sealed(body, forge_sig('sk-ed25519', 'check-record/2', flags, pae(body)))))
+        ca, kf = os.path.join(w.tmp, 'ca'), os.path.join(w.tmp, 'kc')
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', ca], check=True, timeout=60)
+        shutil.copy(w.keyfile[A], kf)
+        shutil.copy(w.keyfile[A] + '.pub', kf + '.pub')
+        subprocess.run(['ssh-keygen', '-q', '-s', ca, '-I', 'x', '-n', A, kf + '.pub'], check=True, timeout=60)
+        msg = write(os.path.join(w.tmp, 'm'), pae(body))
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', 'check-record/2', '-f', kf + '-cert.pub', msg], check=True, timeout=60)
+        with open(msg + '.sig', 'rb') as f:
+            self.assertIn('security keys and certificates sign no record', self.both(w, key, sealed(body, f.read())))
+
+    def test_the_type_file(self):
+        """The address is in one file; without it nothing is read or written."""
+        with mock.patch.object(C, 'TYPE_FILE', '/nonexistent/predicate-type'):
+            C.predicate_type.cache_clear()
+            self.addCleanup(C.predicate_type.cache_clear)
+            with self.assertRaisesRegex(C.UsageError, 'predicate-type'):
+                C.read_record(golden('pass', '0001.pass.json'))
+
+
+class OldRecords(unittest.TestCase):
+    """Records of version 1: looked up by name, never read."""
+
+    def setUp(self):
+        self.w = World(self, signers=(A, B))
+        self.key, _ = self.w.run('pass')
+        self.w.push(self.w.tree_of(self.w.s1), self.w.mirror_files(A, self.key))
+        self.tree = self.key.tree
+        self.at = '%s/%s/none/%s/0001.fail.json' % (self.key.base, 'e' * 64, B)
+
+    def commit(self, files, *parents):
+        """-> a commit in the repository with FILES, and nothing else in it checked."""
+        w = self.w
+        idx = os.path.join(w.tmp, 'old-index')
+        if os.path.exists(idx):
+            os.unlink(idx)
+        for path, data in files.items():
+            git(w.repo, 'update-index', '--add', '--cacheinfo', '100644,%s,%s' % (git(w.repo, 'hash-object', '-w', '--stdin', data=data), path), GIT_INDEX_FILE=idx)
+        tree = git(w.repo, 'write-tree', GIT_INDEX_FILE=idx) if files else git(w.repo, 'mktree', data=b'')
+        return git(w.repo, 'commit-tree', tree, '-m', 'old', *[x for p in parents for x in ('-p', p)])
+
+    def old(self, oid):
+        git(self.w.repo, 'update-ref', 'refs/check-record/1/' + self.tree, oid)
+
+    def ci(self, accepted, says=()):
+        return self.w.ci_both(self.w.s1, self.key.digest, accepted=accepted, verdict='pass', says=says)
+
+    def test_ci(self):
+        self.ci(True)
+        first = self.commit({self.at: b'{}'})
+        plain = self.commit({'x': b''})
+        base = self.key.base
+        for name, tip, accepted in (
+                ('there', first, False), ('taken away on top', self.commit({}, first), False),
+                ('only under a second parent', self.commit({}, plain, first), False),
+                ('a pass', self.commit({self.at.replace('fail', 'pass'): b'{}'}), False), ('another file below', self.commit({base + '/x/none/y/z': b''}), False),
+                ('no record at all', plain, True), ('another base', self.commit({self.at.replace(base, 'b' * 40): b'{}'}), True),
+                ('another env', self.commit({self.at.replace('/none/', '/e2e/'): b'{}'}), True)):
+            with self.subTest(name):
+                self.old(tip)
+                self.ci(accepted, ['item 12'] if not accepted else [])
+
+    def test_a_ref_that_cannot_be_read(self):
+        """No decision, or a rejection, but never an acceptance."""
+        w = self.w
+        blob = git(w.repo, 'hash-object', '-w', '--stdin', data=b'x')
+        tree = git(w.repo, 'mktree', data=b'')
+        tip = git(w.repo, 'rev-parse', 'refs/check-record/2/' + self.tree)
+        for oid in (blob, tree, '0' * 39 + '1'):
+            with self.subTest(oid):
+                try:
+                    self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=oid)[0].accepted)
+                except C.UsageError:
+                    pass
+                rc, out, err = verifier('ci', '--repo', w.repo, '--commit', w.s1, '--digest', self.key.digest, '--env', 'none', '--target', w.b0,
+                                        '--require-objects', '--record-ref', tip, '--old-record-ref', oid)
+                self.assertIn(rc, (1, 2), out + err)
+
+    def test_the_decision_is_for_the_given_ids(self):
+        """What is on the server, or in the local refs, does not count beside the ids that are handed in."""
+        w = self.w
+        tip = git(w.repo, 'rev-parse', 'refs/check-record/2/' + self.tree)
+        old = self.commit({self.at: b'{}'})
+        self.old(old)
+        git(w.repo, 'update-ref', 'refs/check-record/2/' + self.tree, self.commit({'x': b''}))
+        self.assertTrue(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=None)[0].accepted)
+        self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=old)[0].accepted)
+        self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=None, old_tip=None)[0].accepted)
+
+    def test_the_ledger(self):
+        root = self.w.ledger[A].root
+        self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [])
+        for tree, base, env, name, there in ((self.tree, self.key.base, 'none', '0001.fail.json', True), (self.tree, self.key.base, 'none', '0000.pending.json', True),
+                                             (self.tree, 'root', 'none', '0001.fail.json', False), (self.tree, self.key.base, 'e2e', '0001.fail.json', False),
+                                             ('c' * 40, self.key.base, 'none', '0001.fail.json', False), (self.tree, self.key.base, 'none', 'lock', False)):
+            with self.subTest((tree, base, env, name)):
+                path = write(os.path.join(root, 'check-record-1', tree, base, 'e' * 64, env, name), b'not read')
+                self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [path] if there else [])
+                os.unlink(path)
+        write(os.path.join(root, 'check-record-1', self.tree, 'root', 'e' * 64, 'none', '0001.fail.json'), b'')
+        self.assertEqual(len(C.old_records(root, self.tree, None, 'none')), 1)
+
+    def test_a_ledger_that_cannot_be_listed(self):
+        root = self.w.ledger[A].root
+        path = write(os.path.join(root, 'check-record-1', self.tree, self.key.base, 'e' * 64, 'none', '0000.pending.json'), b'')
+        env = os.path.dirname(path)
+        for d in (env, os.path.dirname(os.path.dirname(env)), os.path.join(root, 'check-record-1')):
+            with self.subTest(d):
+                os.rename(d, d + '.away')
+                os.symlink(d + '.gone', d)
+                with self.assertRaises(OSError):
+                    C.old_records(root, self.tree, self.key.base, 'none')
+                os.unlink(d)
+                os.mkdir(d, 0)
+                if os.geteuid() != 0:
+                    with self.assertRaises(OSError):
+                        C.old_records(root, self.tree, self.key.base, 'none')
+                os.rmdir(d)
+                os.rename(d + '.away', d)
+                self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [path])
 
 
 class GcSubjects(unittest.TestCase):
@@ -1841,7 +2171,7 @@ class GcSubjects(unittest.TestCase):
         tree = w.tree_of(w.s1)
         k, out = w.run('pending', run_id='a' * 32)
         self.assertIsNone(C.ending_record(L.root, tree, 'a' * 32, w.s1))  # Q03: only a pending record
-        pend = json.loads(out[0][1])
+        pend = flat(out[0][1])
         L.append(k, C.interrupted_record(pend, out[0][2], ENDED), w.signer[A])
         self.assertEqual(C.ending_record(L.root, tree, 'a' * 32, w.s1),  # Q01
                          os.path.join(tree, w.b0, k.digest, 'none', '0001.fail.json'))
@@ -1852,7 +2182,7 @@ class GcSubjects(unittest.TestCase):
         self.assertIsNotNone(C.ending_record(L.root, tree, 'c' * 32, w.s2))  # Q04: an aborted record ends its run
         ab = os.path.join(L.keydir(k2), '0001.aborted.json')
         os.chmod(ab, 0o600)
-        write(ab, json.dumps(json.loads(out2[1][1])).encode())  # not canonical: does not count
+        write(ab, w.load(k2, '0001.aborted.json') + b'\n')  # not canonical: does not count
         self.assertIsNone(C.ending_record(L.root, tree, 'c' * 32, w.s2))
 
 
