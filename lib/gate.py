@@ -804,13 +804,15 @@ class Gate:
             except RemoteError as e:
                 raise Stop('error', key, 'cannot fetch refs/check-record/2/%s from %s: %s' % (self.tree, self.remote, e))
             self.known = self.fetched.records
-            try:
-                merges = self.repo.gr.record_merges(self.fetched.tip) if self.fetched.tip else []
-            except CR.UsageError:              # a history that is cut is CI's to refuse
-                merges = []
-            if merges:
-                say('refs/check-record/2/%s of %s has a commit with more than one parent in its history (%s): no pass of this tree is accepted '
-                    'by CI while the ref is there' % (self.tree, self.remote, merges[0]))
+            for look, has in ((self.repo.gr.record_merges, 'a commit with more than one parent in its history (%s)'),
+                              (self.repo.gr.record_modes, 'an entry in its history with a file mode that git does not write (%s)')):
+                try:
+                    found = look(self.fetched.tip) if self.fetched.tip else []
+                except CR.UsageError:          # a history that is cut is CI's to refuse
+                    continue
+                if found:
+                    say('refs/check-record/2/%s of %s has %s: no pass of this tree is accepted by CI while the ref is there'
+                        % (self.tree, self.remote, has % found[0]))
         # step 6: records of version 1
         try:
             why = refuse_old(self.ledger_root, self.tree, self.base, self.env, self.repo, self.fetched)

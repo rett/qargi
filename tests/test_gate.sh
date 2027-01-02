@@ -702,6 +702,17 @@ run rungm; ref=refs/check-record/2/$TREE_S1; tip=$(git -C "$BRG" rev-parse "$ref
 two=$(g commit-tree "$tip^{tree}" -m 'another root') && mc=$(g commit-tree "$tip^{tree}" -p "$tip" -p "$two" -m 'a merge') && g push -q "$BRG" "$mc:$ref"
 run rungm
 { [ "$RC" = 0 ] && word pass && grep -q "more than one parent in its history ($mc)" "$T/e"; } && ok "a merge commit in the record ref is named on standard error" || { no "merge in the record ref (rc=$RC)"; shown; }
+# an entry 100664, in an older commit of the ref
+BRX=$T/remodd.git; mkbare "$BRX" || no "cannot make the bare remote $BRX"
+oddt=$(python3 -I -c 'import subprocess, sys
+repo, oid = sys.argv[1:]
+body = b"100664 x\0" + bytes.fromhex(oid)
+print(subprocess.run(["git", "-C", repo, "hash-object", "-t", "tree", "-w", "--literally", "--stdin"], input=body, stdout=subprocess.PIPE, check=True).stdout.decode().strip())' "$BRX" "$(printf 'x\n' | git -C "$BRX" hash-object -w --stdin)")
+git -C "$BRX" fetch -q "$BRG" "$tip"; mkodd() { env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$BRX" commit-tree "$@"; }
+git -C "$BRX" update-ref "$ref" "$(mkodd "$tip^{tree}" -p "$(mkodd "$oddt" -m odd)" -m good)"
+run gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRX"
+{ [ "$RC" = 0 ] && word pass && grep -qF "has an entry in its history with a file mode that git does not write ('x' in the tree $oddt with the mode 100664): no pass of this tree is accepted by CI" "$T/e"; } \
+  && ok "an unusual file mode in an older commit of the record ref is named on standard error" || { no "a mode in the record ref (rc=$RC)"; shown; }
 
 GIT_INDEX_FILE=$mi g read-tree "$S1"
 GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side2\n' | g hash-object -w --stdin),side2.txt"

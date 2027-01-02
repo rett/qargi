@@ -2224,6 +2224,10 @@ class GitRepo:
         """With none of them, the first-parent history is the whole one."""
         return [c for c in self.record_history(rev) if len(self.subject(c)[2]) > 1]
 
+    def record_modes(self, rev):
+        odd = self.odd_mode(self.subject(c)[1] for c in self.record_history(rev))
+        return [odd] if odd else []
+
     def first_root(self, rev):
         commits = self.record_history(rev)
         if self.odd_mode(self.subject(c)[1] for c in commits):
