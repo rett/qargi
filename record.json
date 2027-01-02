@@ -1,0 +1,22 @@
+{
+ "purpose": "verb-speed on the develop that holds review-leftovers",
+ "started": "2027-01-02T01:29:14Z",
+ "goal": "verb-speed on the develop that holds review-leftovers",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2027-01-02T01:29:14Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2027-01-02T01:29:14Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2027-01-02T01:29:14Z",
+ "feature": "faster-verbs",
+ "project": "qargi"
+}
