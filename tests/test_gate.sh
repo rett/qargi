@@ -788,6 +788,68 @@ mkdir -p "$T/notype" && cp -r "$ROOT/lib" "$T/notype/lib"
 run python3 -I "$T/notype/lib/gate.py" run --repo "$R" --ledger "$T/LT2" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --sandbox none --checks "$T/pass"
 { [ "$RC" = 2 ] && [ -z "$LAST" ] && grep -q 'predicate-type' "$T/e" && [ ! -e "$T/LT2" ]; } && ok "an installation without the predicate type: exit 2, nothing written" || { no "no predicate type (rc=$RC)"; shown; }
 
+# a branch with a trust set of version 1: nothing is gated on it, and its set is replaced by a removal and a new one, on each branch alone
+V=$T/v1; git clone -q "$R" "$V" 2>/dev/null; v() { g -C "$V" "$@"; }
+v config user.name Caller; v config user.email caller@example.invalid
+vc() { v add -A && v commit -qm "$1" && v rev-parse HEAD; }        # MESSAGE: the work tree as a commit
+v checkout -q -b one "$B0"; cp "$T/trust3/allowed_signers" "$V/.check-record/"; v1=$(vc 'a set of version 1'); v branch two
+echo x > "$V/x.txt"; on1=$(vc 'on version 1'); v branch from1 "$on1"; v reset -q --hard "$v1"
+vgate() { local w=$1 l=$2; shift 2; gate "$w" --repo "$V" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none "$@"; }
+vnone() { { [ "$RC" = 2 ] && [ -z "$LAST" ] && [ ! -e "$T/LV" ] && grep -qF "$2" "$T/e"; } && ok "$1: exit 2, nothing written" || { no "$1 (rc=$RC)"; shown; }; }
+run vgate run "$T/LV" --commit "$on1"; vnone "run on a base with a trust set of version 1" 'allowed_signers'
+run vgate merge "$T/LV" --into one --from from1 -- "$T/merger" "$V" one '{expect-commit}' '{expect-base}'; vnone "merge on a target with a trust set of version 1" 'allowed_signers'
+mkdir -p "$T/trust2"; cp "$R/.check-record/"* "$T/trust2/"; git init -q --bare "$T/remv.git"
+run vgate merge "$T/LV" --into one --from from1 --trust "$T/trust2" --remote "$T/remv.git" -- "$T/merger" "$V" one '{expect-commit}' '{expect-base}'
+vnone "merge --remote --trust on a target with a trust set of version 1" 'has to hold a valid trust set'
+[ "$(v rev-parse one)" = "$v1" ] || no "a merge moved the branch with the trust set of version 1"
+v rm -rq .check-record; gone=$(vc 'without the set'); echo y > "$V/y.txt"; ongone=$(vc 'on no set')
+run vgate run "$T/LV" --commit "$ongone"; vnone "run on a base without a trust set" 'trust set'
+v reset -q --hard "$gone"; mkdir "$V/.check-record"; cp "$T/trust2/"* "$V/.check-record/"; vc 'the new set' >/dev/null; echo z > "$V/z.txt"; onnew=$(vc 'on the new set')
+run vgate run "$T/LV2" --commit "$onnew"; { [ "$RC" = 0 ] && word pass; } && ok "after the removal and a new set the branch is gated again" || { no "run on the new set (rc=$RC)"; shown; }
+v checkout -q two; echo x2 > "$V/x2.txt"; on2=$(vc 'on the second branch')
+run vgate run "$T/LV" --commit "$on2"; vnone "and a second branch with a set of version 1 is not" 'allowed_signers'
+
+# a record that cannot be read: the ledger takes no new one, under any key, and a verdict that is there stays
+l=$T/LU1; run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } || no "(setup) a pass"
+bad=$l/check-record-2/$S1/root/$(printf 'd%.0s' {1..64})/none/0001.fail.json; mkdir -p "$(dirname "$bad")"; echo cut > "$bad"; have=$(recs_of "$l")
+run rgate "$l" --checks "$T/other"
+{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
+run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } && ok "and the key that has its pass keeps it" || { no "the pass beside an unreadable record (rc=$RC)"; shown; }
+rm "$bad"; printf 'a echo cut > "%s"\n' "$bad" > "$T/cutter"
+run rgate "$l" --checks "$T/cutter"
+{ [ "$RC" = 1 ] && word invalid; } && ok "a record that a step damages: the run ends without a pass" || { no "a step that writes into the ledger (rc=$RC)"; shown; }
+run gate check --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/cutter"; { [ "$RC" = 1 ] && word fail; } && ok "and its unfinished run counts as a fail" || { no "check after it (rc=$RC)"; shown; }
+
+# the CI job of docs/flow/gate.md, as it stands there
+if bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
+  sed -n '/<!-- ci-job -->/,/^  ```$/p' "$ROOT/docs/flow/gate.md" | sed '1,2d;$d;s/^  //' > "$T/ci-job"
+  [ "$(wc -l < "$T/ci-job")" -gt 8 ] || no "docs/flow/gate.md has no CI job"
+  bo=$T/remci.git; mkbare "$bo" || no "cannot make $bo"; git init -q "$T/ci" && git -C "$T/ci" fetch -q "$R" refs/heads/main
+  job() {  # URL: the job for S1 on B0
+    sed "s,COMMIT,$S1,g;s,TARGET,$B0,g;s, PATH/, $CRD/,;s, FILE , $T/pass ,;s, URL , $1 ,g" "$T/ci-job" > "$T/ci-job.sh"
+    (cd "$T/ci" && sh "$T/ci-job.sh")
+  }
+  decides() { { [ "$RC" = "$1" ] && grep -q "^ci $2 " <<<"$LAST"; } && ok "$3" || { no "$3 (rc=$RC)"; shown; }; }
+  silent() { { [ "$RC" != 0 ] && [ -z "$LAST" ]; } && ok "$1" || { no "$1 (rc=$RC)"; shown; }; }
+  sgate() { gate run --repo "$R" --ledger "$T/LCI" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --checks "$1" --remote "$bo"; }
+  run job "$bo"; decides 1 rejected "the CI job of gate.md, no record on the server: rejected"
+  run sgate "$T/pass"; { [ "$RC" = 0 ] && word pass; } || { no "(setup) a pass on the remote (rc=$RC)"; shown; }
+  git -C "$bo" update-ref "refs/heads/$OLDREF" "$(ocommit "$op")"
+  run job "$bo"; decides 0 accepted "the CI job, a pass, and a branch whose name ends in the ref of version 1: accepted"
+  run job "$T/nowhere.git"; silent "the CI job, the server does not answer, with the refs of an earlier job there: no decision"
+  git -C "$bo" update-ref "$OLDREF" "$(ocommit '' "$(ocommit "$op")")"
+  run job "$bo"; decides 1 rejected "the CI job, a fail of version 1 that a commit on top took away: rejected"; grep -q 'check-record/1/' "$T/o" || no "the reason does not name the ref of version 1"
+  git -C "$bo" update-ref -d "$OLDREF"
+  run job "$bo"; silent "the CI job, the repository has a ref that the server does not have: no decision"
+  git -C "$T/ci" update-ref -d "$OLDREF"; run job "$bo"; decides 0 accepted "(setup) the same job again: accepted"
+  run sgate "$T/fail"; word fail || no "(setup) a fail on the remote"
+  run job "$bo"; decides 1 rejected "the CI job after a fail of other checks reached the server: rejected"
+  git -C "$bo" update-ref -d "refs/check-record/2/$TREE_S1"
+  run job "$bo"; silent "the CI job, the record ref is gone on the server and not here: no decision"
+else
+  echo "skip the CI job of gate.md: unprivileged namespaces (bwrap) are not available here"
+fi
+
 # what the gate writes, judged by the reference verifier and by the check with ssh-keygen alone
 g cat-file -e "$S1" && for l in "$T/LR1" "$T/LMO4" "$T/LS3"; do
   while IFS= read -r kd; do

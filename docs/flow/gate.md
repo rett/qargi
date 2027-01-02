@@ -1,6 +1,6 @@
 # The exact-tree gate
 
-`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. The text of the specification is not published. Until it is, this page, the suite and its `ERRATA.md` describe the rules.
+`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/2`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. The text of the specification is not published. Until it is, this page, the suite and its `ERRATA.md` describe the rules. Records of version 1 are not read: [what that means for you](#records-of-version-1).
 
 In this version the gate is a verb of its own. The flow verbs (`feature verify`, `feature finish`, `release`) still run the whole suite and read their own records; they do not read or write check records yet.
 
@@ -10,7 +10,9 @@ In this version the gate is a verb of its own. The flow verbs (`feature verify`,
 - [The signing key and the trust set](#the-signing-key-and-the-trust-set)
 - [Steps and the sandbox](#steps-and-the-sandbox)
 - [Sandbox profiles](#sandbox-profiles)
+- [The record file](#the-record-file)
 - [The ledger](#the-ledger)
+- [Records of version 1](#records-of-version-1)
 - [Record refs](#record-refs)
 - [Gate merge](#gate-merge)
 - [Verdicts and exit codes](#verdicts-and-exit-codes)
@@ -55,19 +57,19 @@ test "$GATE_PINS/run-tests.sh"
 
 ## The signing key and the trust set
 
-A record is signed with an ed25519 key with no passphrase, in a regular file with no group or other permission bits (`ssh-keygen -Y sign`, with no agent). qargi reuses the marshal's key, `$QARGI_CONF/credentials/marshal_ed25519`, which `qargi marshal key init` makes. `--key FILE` or `CHECK_RECORD_KEY` names another. `qargi gate key` prints the resolved path, the principal (the comment of the key, `qargi-` and 16 characters of the instance id) and the line to put in the project's signers file, `PRINCIPAL namespaces="check-record/1" ssh-ed25519 KEY`.
+A record is signed with an ed25519 key with no passphrase, in a regular file with no group or other permission bits (`ssh-keygen -Y sign`, with no agent). qargi reuses the marshal's key, `$QARGI_CONF/credentials/marshal_ed25519`, which `qargi marshal key init` makes. `--key FILE` or `CHECK_RECORD_KEY` names another. `qargi gate key` prints the resolved path, the principal (the comment of the key, `qargi-` and 16 characters of the instance id) and the line to put in the project's signers file, `PRINCIPAL namespaces="check-record/2" ssh-ed25519 KEY`.
 
-The marshal and the gate sign in different ssh namespaces (`qargi-marshal` and `check-record/1`), so a signature of one is never a signature of the other. One key therefore needs one signers line for each namespace, in two places: the marshal's line goes to `$QARGI_STATE/marshal/PROJECT.signers` (`qargi marshal signers add`), which never goes into the repository, and the gate's line goes to `.check-record/allowed_signers`, which is tracked.
+The marshal and the gate sign in different ssh namespaces (`qargi-marshal` and `check-record/2`), so a signature of one is never a signature of the other. One key therefore needs one signers line for each namespace, in two places: the marshal's line goes to `$QARGI_STATE/marshal/PROJECT.signers` (`qargi marshal signers add`), which never goes into the repository, and the gate's line goes to `.check-record/allowed_signers`, which is tracked.
 
 The trust set is three tracked files under `.check-record/`, read from a revision the verifier already trusts and never from the subject's own tree: the base commit for `run` and `check`, the target branch head for `merge`.
 
 | File | Lines |
 |---|---|
-| `allowed_signers` | `PRINCIPAL namespaces="check-record/1" ssh-ed25519 KEY` |
+| `allowed_signers` | `PRINCIPAL namespaces="check-record/2" ssh-ed25519 KEY` |
 | `sandbox_profiles` | `ID SHA256`: a profile id and the sha256 of its canonical bytes; one id may have several lines, one for each machine layout |
 | `envs` | one env id on each line |
 
-Blank lines and `#` lines are ignored, a repeated line makes a file invalid, and a line for `none` must carry the sha256 of the built-in profile. A change to the trust set is gated by the trust set already in place. The commit that first adds it cannot be gated, since no trusted revision holds one: it lands outside the gate, and `verify-record.py bootstrap` accepts it only when the owner signed it and its one parent is the commit given as `--target`, the head of the branch before the push. Without that tie, commits that nobody gated could land below the signed one. Until a trusted revision holds a valid trust set, `run`, `check` and `merge` exit 2 and write nothing. A valid set lists at least one signer, one env and one profile other than `none`. A commit that breaks its own trust set, a tree with a `.check-record` entry and files that are missing or not valid, is refused by `run` and `merge` (exit 2) and by CI: no commit on it could be gated, and the owner's signature cannot repair it, since that path is only for a parent with no `.check-record` entry. A set that lists only keys that nobody holds locks the branch in the same way, and no program can see it: look at a change of the trust set before you land it. `--trust DIR` (or `CHECK_RECORD_TRUST`) names a directory with the three files instead; a root commit needs it. With `--remote`, a valid trust set of the base has to list the signer, the env and the profile as well, else `run` and `merge` exit 2 and make nothing: CI reads the set of the base, and records that it cannot verify would block the tree there. A base with no valid set does not stop `run`, but it stops `merge`, whose commit CI would refuse. A base commit that the repository does not have, as in a shallow clone, stops both: fetch it first.
+Blank lines and `#` lines are ignored, a repeated line makes a file invalid, so does a KEY that stands on two lines of `allowed_signers`, also under two principals, and a line for `none` must carry the sha256 of the built-in profile. A signers line of version 1 (`namespaces="check-record/1"`) makes the set invalid. A change to the trust set is gated by the trust set already in place. The commit that first adds it cannot be gated, since no trusted revision holds one: it lands outside the gate, and `verify-record.py bootstrap` accepts it only when the owner signed it and its one parent is the commit given as `--target`, the head of the branch before the push. Without that tie, commits that nobody gated could land below the signed one. Until a trusted revision holds a valid trust set, `run`, `check` and `merge` exit 2 and write nothing. A valid set lists at least one signer, one env and one profile other than `none`. A commit that breaks its own trust set, a tree with a `.check-record` entry and files that are missing or not valid, is refused by `run` and `merge` (exit 2) and by CI: no commit on it could be gated, and the owner's signature cannot repair it, since that path is only for a parent with no `.check-record` entry. A set that lists only keys that nobody holds locks the branch in the same way, and no program can see it: look at a change of the trust set before you land it. `--trust DIR` (or `CHECK_RECORD_TRUST`) names a directory with the three files instead; a root commit needs it. With `--remote`, a valid trust set of the base has to list the signer, the env and the profile as well, else `run` and `merge` exit 2 and make nothing: CI reads the set of the base, and records that it cannot verify would block the tree there. A base with no valid set does not stop `run`, but it stops `merge`, whose commit CI would refuse. A base commit that the repository does not have, as in a shallow clone, stops both: fetch it first.
 
 A project whose records go to CI lists `default` and its own profiles in `sandbox_profiles` and should not list `none`, since CI never accepts a record written under it.
 
@@ -122,28 +124,66 @@ A profile is the canonical JSON (sorted keys, no whitespace, ASCII only) of an o
 
 `none`, `default` and `terminal` are built in: `default` is `{"binds":[],"env":{"pass":[],"set":[]},"id":"default","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}`, sha256 `aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac`, and `none` has sha256 `e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe`. `terminal` is `default` with its own id and `"terminal":"private"`, sha256 `013d356fac1db3d3f8d953afef435a206e338ca42f618763715f63b99e93b843`; a project whose checks need a pseudo-terminal lists it in `sandbox_profiles` and runs them with `--sandbox terminal`. Every other profile is a file `ID.json` in the profiles directory, `--profiles DIR`, else `CHECK_RECORD_PROFILES`, else `$QARGI_CONF/check-record/profiles`. A file `none.json` is refused. `--sandbox ID` selects the profile and defaults to `default`; the gate never falls back to another profile, `none` least of all. The id and sha256 must be listed together in `sandbox_profiles`. Paths are machine-specific, so a project with a toolchain bind lists one line for each machine layout. `tests/conformance/check-record/profile.py write` writes a profile in canonical form and prints its sha256.
 
+## The record file
+
+A record is one file: an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/secure-systems-lab/dsse/blob/master/envelope.md), with the signature inside. The subject of the statement is the commit that was tested. The result, the key, the steps and the links to other records are in its `predicate`.
+
+- The hash of a record, which `prev`, `ledgerPrev` and `treePrev` hold, is the sha256 of the statement (the decoded `payload`), not of the file.
+- The signature covers the statement in DSSE's pre-authentication encoding: `DSSEv1 28 application/vnd.in-toto+json LENGTH STATEMENT`. It is an SSH signature, so a tool that reads DSSE and in-toto can load the file, but `ssh-keygen` has to verify it.
+- There is one form of the file, byte for byte. The gate refuses every other one, such as a second signature, whitespace, the URL-safe alphabet or another armor, because nobody signs these bytes.
+- **Read the result.** The signature, the type and the subject of a `fail` are as good as those of a `pass`. A tool that looks at these three only takes a failed run for a good one. And one file never shows that no other record is missing: the decision about a commit takes all records of its tree.
+
+To read a record: `jq '.payload | @base64d | fromjson' RECORD.json`. To check its signature by hand:
+
+```sh
+jq -j '.payload | @base64d' RECORD.json > body
+jq -j '.signatures[0].sig | @base64d' RECORD.json > sig
+{ printf 'DSSEv1 28 application/vnd.in-toto+json %d ' "$(wc -c < body)"; cat body; } > pae
+ssh-keygen -Y verify -n check-record/2 -f ALLOWED_SIGNERS -I "$(jq -r .predicate.runner.signer body)" -s sig < pae
+```
+
 ## The ledger
 
 The records are files in the ledger, `--ledger DIR`, else `GATE_LEDGER`, else `$QARGI_STATE/check-records`:
 
 ```
-LEDGER/check-record-1/
+LEDGER/check-record-2/
     append.lock  HEAD
     <tree>/<base or root>/<checks digest>/<env>/
         lock
-        0000.pending.json  0000.pending.json.sig  0000.log
-        0001.pass.json     0001.pass.json.sig
+        0000.pending.json  0000.log
+        0001.pass.json
 ```
 
 - A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`. When it was stopped after its last record, that record holds and the message names it. With `--remote` the message also says that the records did not reach the remote, or may not have: the next `run --remote` that writes a record of the same tree pushes them, for example a passing one with another checks file, since a key that has its pass or fail writes nothing.
-- A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledger_seq` and `ledger_prev`, with `HEAD` naming the last), and the previous record of its tree (`tree_prev`), so a deleted record shows when a later one names it.
+- A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledgerSeq` and `ledgerPrev`, with `HEAD` naming the last), and the previous record of its tree (`treePrev`), so a deleted record shows when a later one names it.
+- The gate writes no record while a record file of the ledger, under any key, cannot be read, or a directory of it cannot be listed: what such a file says, and where it stands in the chain, is not known. The word is `invalid`, or `error` for a directory. A person has to look at the file, which the message names. A key that has its verdict keeps answering it.
 - A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
 - `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.
 - `gc-subjects` removes the subject refs `refs/check-record/subject/RUN` of runs that ended. A run keeps its subject reachable under that ref for as long as it runs, so a prune cannot take the objects; a run that died leaves the ref, and `gc-subjects` removes it once the run has an ending record.
 
+## Records of version 1
+
+Releases before this one wrote records in another form: two files, `NNNN.RESULT.json` and its `.sig`, in `LEDGER/check-record-1/` and under `refs/check-record/1/TREE`. This version does not read them, and a fail among them must not disappear by that. So `run`, `check` and `merge` are `refused` (exit 1, nothing run, recorded, pushed or landed) while there is a record of version 1 for the same tree, base and env:
+
+- in `LEDGER/check-record-1/`, under any checks digest, or
+- with `--remote`, in the history of `refs/check-record/1/TREE` there: also when a later commit took the file away.
+
+Only the name of the file counts, never what is in it, so a pass or an unfinished run of version 1 counts like a fail. The message names the place. The way on is a commit with other content, or another base; either gives a new key. No option passes over such a record, and the gate never changes or removes one. When the look cannot be completed (a directory that cannot be listed, a ref that is no commit, a history that is cut), the word is `error`, and after the steps of a merge `refused`. Whoever copies or moves a ledger takes `LEDGER/check-record-1/` along; `qargi lead state` does.
+
+A project whose trust set is one of version 1 changes in this order:
+
+1. On every branch that the CI guards, gate and land the removal of the whole `.check-record` entry, with the program and the CI of version 1. Keep a version 1 program until this is done: this version cannot gate on a base with a version 1 set (exit 2).
+2. Change the CI to this version.
+3. On each of these branches, land a commit that adds the three files again, with the line that `qargi gate key` prints now. It cannot be gated; the owner signs it ([the trust set](#the-signing-key-and-the-trust-set)).
+
+Between 1 and 3 no version accepts a record on such a branch, as long as the CI of version 1 is given its `--target`. A project that changed its CI first has to land the removal outside the gate. A CI that stays on version 1 accepts what version 1 says for as long as the target has a set of version 1.
+
+A program of version 1 knows nothing of version 2. It can still run a key that failed here when it is given a trust set with `--trust`, and the record that it writes then blocks the key here for good. The two share no lock: a run of version 1 that starts after `merge` has looked for the last time is not seen.
+
 ## Record refs
 
-`--remote REMOTE` makes a run fetch `refs/check-record/1/TREE` from the remote before it reads the verdict, so that every record names the latest known record of the tree, and push the records after its last record.
+`--remote REMOTE` makes a run fetch `refs/check-record/2/TREE` from the remote before it reads the verdict, so that every record names the latest known record of the tree, and push the records after its last record. It fetches `refs/check-record/1/TREE` too, only to look for [records of version 1](#records-of-version-1).
 
 A run with `--remote` that has no verdict yet is `refused` (exit 1) when the record ref or its own ledger has a record of another commit with the same tree, base and env. Nothing is run, recorded or pushed. CI looks for the commit of every record, so records of both commits would make it refuse both, unless it has both. Go on with the commit that the message names, or make a commit with another tree or on another base. A commit whose message was changed after an aborted run is refused for the same reason: the aborted record names the old commit, and CI looks for that one too.
 
@@ -153,14 +193,31 @@ The push looks once more. When a record of another commit reached the ref while 
 
 This look protects only the base and env of the commit you gate. Every push takes all records of the tree that the ref lacks, so it can add records under another base or env of the same tree, and CI can then refuse a commit there that it accepted before.
 
-The standing rule, which no verb relaxes: the gate may push signed check records to `refs/check-record/1/TREE` at any time without asking, and only there. It never pushes a branch or a tag, and never forces: each push is a fast-forward of that one ref, retried at most five times on a non-fast-forward rejection, or when another push holds the lock of the ref. Whatever the push does is reported on standard error and never changes the status line or the exit code. A pull request, a branch or a tag still needs the owner's words.
+The standing rule, which no verb relaxes: the gate may push signed check records to `refs/check-record/2/TREE` at any time without asking, and only there. It never pushes a branch or a tag, and never forces: each push is a fast-forward of that one ref, retried at most five times on a non-fast-forward rejection, or when another push holds the lock of the ref. Whatever the push does is reported on standard error and never changes the status line or the exit code. A pull request, a branch or a tag still needs the owner's words.
 
-- The ref points at a commit whose tree holds `<base or root>/<digest>/<env>/<principal>/NNNN.RESULT.json` and its `.sig`, byte for byte as in the ledger. Logs, locks and `HEAD` are never pushed. The push builds the union of the fetched tree and the ledger's records; when a path would get other bytes it pushes nothing and says so.
-- The remote's own branch and tag rules do not cover `refs/check-record/*`, so anyone who can push to the remote can rewrite or delete the ref. A deleted record shows when a later record names it in `tree_prev`; nothing prevents it, and a record that no record left in the ref names is missed by nobody (see [Stated limits](#stated-limits)).
-- CI refuses the tree when any file of the ref does not belong at its place: a record whose own tree, base, checks digest, env, signer, seq or result differs from its path, a file that cannot be read as a record, a signature with no record beside it, a symbolic link or a submodule entry, or any other name. No valid signature is needed for that, so a record cannot be hidden by moving or damaging it.
-- The CI check, `verify-record.py ci`, needs `--target`, the head of the target branch before the push or, for a pull request, the present head of its target branch, and `--require-objects`. Without the first the trust set would come from a commit that the pusher chose, and without the second a record's subject commit would go unchecked, so a missing one is a usage error (exit 2). Take the target from the server's own record of the branch before the push (the old id a hook is given, or the head that the target branch has now: not the merge base, and not the head it had when the pull request was opened). Never compute it from the pushed commit: `--target COMMIT^` makes the check useless, since a push of two commits can add a signer in the first and use it in the second, and the verifier cannot tell where the value came from. The record ref must be fetched with its whole history: a shallow one is a usage error too, since a late root could not be told from the first. The branch itself may be shallow, but CI needs the commit of every record under the base and env: for the merge commit of a branch that was gated itself, that is a commit of the branch, so `--depth 1` is not enough and `--depth 2` is when the branch has one commit. A commit with more than one parent in that history makes CI refuse the tree, since a merge can put another history in the place of the first; the gate only ever adds commits with one parent.
-- A decision of the CI check holds for exactly that commit on that target. The branch has to move from the target to that commit, with a compare-and-swap against the target. A merge, squash or rebase commit that a hosting service makes afterwards is another commit with no decision, and when the target has moved the decision is void.
-- Everything that decides comes from the target or from a setting that a push cannot change, never from the pushed commit: the checks file and its pins, the env (`--env`, default `none`: name the project's own, and never try the listed ones until one is accepted), the verifier program, the job definition that calls it, the owner signers file and the repository that the record ref is fetched from.
+- The ref points at a commit whose tree holds `<base or root>/<digest>/<env>/<principal>/NNNN.RESULT.json`, byte for byte as in the ledger. Logs, locks and `HEAD` are never pushed. The push builds the union of the fetched tree and the ledger's records; when a path would get other bytes it pushes nothing and says so.
+- The remote's own branch and tag rules do not cover `refs/check-record/*`, so anyone who can push to the remote can rewrite or delete the ref. A deleted record shows when a later record names it in `treePrev`; nothing prevents it, and a record that no record left in the ref names is missed by nobody (see [Stated limits](#stated-limits)).
+- CI refuses the tree when any file of the ref does not belong at its place: a record whose own tree, base, checks digest, env, signer, seq or result differs from its path, a file that cannot be read as a record, a symbolic link or a submodule entry, or any other name. No valid signature is needed for that, so a record cannot be hidden by moving or damaging it.
+- The CI check, `verify-record.py ci`, needs `--target`, the head of the target branch before the push or, for a pull request, the present head of its target branch, `--require-objects`, and the two refs, `--record-ref` and `--old-record-ref`. Without the first the trust set would come from a commit that the pusher chose, without the second a record's subject commit would go unchecked, and without the refs one that nobody fetched, or an old copy of it, would hide a fail. So a missing one is a usage error (exit 2), and so is a ref of the repository that is not at the given id. Take the target from the server's own record of the branch before the push (the old id a hook is given, or the head that the target branch has now: not the merge base, and not the head it had when the pull request was opened). Never compute it from the pushed commit: `--target COMMIT^` makes the check useless, since a push of two commits can add a signer in the first and use it in the second, and the verifier cannot tell where the value came from. Both record refs must be fetched with their whole history: a shallow one is a usage error too, since a late root could not be told from the first, or a record of version 1 could be out of sight. The branch itself may be shallow, but CI needs the commit of every record under the base and env: for the merge commit of a branch that was gated itself, that is a commit of the branch, so `--depth 1` is not enough and `--depth 2` is when the branch has one commit. A commit with more than one parent in that history makes CI refuse the tree, since a merge can put another history in the place of the first; the gate only ever adds commits with one parent.
+- The values of the two refs are the ids that `refs/check-record/2/TREE` and `refs/check-record/1/TREE` have on the server, or the word `none`. Ask for both in one call of `git ls-remote`, stop when it fails, and compare the whole name: the command also prints a branch whose name only ends in the one asked for. This does all three. URL is the address of the remote, the directory is a clone that has COMMIT, TARGET and the commits of the records, and PATH and FILE come from the target:
+
+  <!-- ci-job -->
+  ```sh
+  set -eu
+  tree=$(git rev-parse --verify "COMMIT^{tree}")
+  new=refs/check-record/2/$tree old=refs/check-record/1/$tree
+  listed=$(git ls-remote URL "$new" "$old")
+  id() { printf '%s\n' "$listed" | awk -v ref="$1" '$2 == ref { oid = $1 "" } END { print oid == "" ? "none" : oid }'; }
+  new_id=$(id "$new") old_id=$(id "$old")
+  [ "$new_id" = none ] || git fetch -q URL "+$new:$new"
+  [ "$old_id" = none ] || git fetch -q URL "+$old:$old"
+  python3 -I PATH/verify-record.py ci --repo . --commit COMMIT --target TARGET --checks FILE --env none \
+    --require-objects --record-ref "$new_id" --old-record-ref "$old_id"
+  ```
+
+- CI refuses a commit too when the history of `refs/check-record/1/TREE` has a record of version 1 for its tree, base and env.
+- A decision of the CI check holds for exactly that commit on that target, with these two ids. A record that arrives later is not in it. The branch has to move from the target to that commit, with a compare-and-swap against the target. A merge, squash or rebase commit that a hosting service makes afterwards is another commit with no decision, and when the target has moved the decision is void.
+- Everything that decides comes from the target or from a setting that a push cannot change, never from the pushed commit: the checks file and its pins, the env (`--env`: name the project's own, `none` when it has none, and never try the listed ones until one is accepted), the verifier program, the job definition that calls it, the owner signers file and the repository that the record ref is fetched from.
 - Give `verify-record.py ci` the checks file with `--checks FILE` and its pins with `--pin FILE`, from the target and not from the pushed commit. The records of the key must then name the steps, the commands and the ignored paths of that file. With `--digest` alone the verifier knows only the hash of the file, and a signer that is trusted and does not follow the rules can sign a record that says other steps ran.
 - A machine that runs without fetching first starts a second root for the tree. CI treats that root as late and refuses every pass that descends from it for good, which is intended: always give `--remote` where the project has one.
 - The ref snapshots of `qargi local verify` and `qargi local clean` leave out the refs under `refs/check-record/`, as they leave out `refs/qargi/`, and the marshal reads only its own refs under `refs/qargi/r2/`, so what a gate writes into a repository never changes what they see. A ref under `refs/check-record-x/` is still compared.
@@ -171,9 +228,9 @@ The standing rule, which no verb relaxes: the gate may push signed check records
 
 1. It reads both branches, the message and your git identity, and checks the configuration as `run` does.
 2. It merges the source into the target in a temporary worktree with hooks off, and makes the merge commit M from the tree of that merge. A conflict, or a source already merged, is `refused` and records nothing. A ref `refs/check-record/preview/ID`, with an id of this call, keeps M until the verb exits.
-3. It refuses the merge when its tree, base and env have a fail under any checks digest (`fail`), else an invalid (`invalid`) or a running (`busy`) key. It also refuses it when any record of them, an aborted one included, names another commit than M (`refused`). Nothing is run or recorded.
-4. It runs M as `run` does, with its own key, and applies the second refusal of step 3 once more under the lock of the key. With `--remote` it applies it to the record ref too, as just fetched: when somebody else gated the same merge, the call stops before a check runs or a record is written, so CI still accepts the commit that was there first.
-5. With `--remote`, it asks what CI will say (below). Then it reads both branches again, verifies the verdict again and applies both refusals of step 3 again. A branch that moved, or a verdict other than `pass`, is `refused`.
+3. It refuses the merge when there is a [record of version 1](#records-of-version-1) for its tree, base and env (`refused`), and when they have a fail under any checks digest (`fail`), else an invalid (`invalid`) or a running (`busy`) key. It also refuses it when any record of them, an aborted one included, names another commit than M (`refused`). Nothing is run or recorded.
+4. It runs M as `run` does, with its own key, and applies the refusal of another commit once more under the lock of the key. With `--remote` it applies it to the record ref too, as just fetched: when somebody else gated the same merge, the call stops before a check runs or a record is written, so CI still accepts the commit that was there first.
+5. With `--remote`, it asks what CI will say (below). Then it reads both branches again, verifies the verdict again and applies every refusal of step 3 again. A branch that moved, or a verdict other than `pass`, is `refused`.
 6. It runs the merger command after `--`, outside the sandbox, with the caller's environment minus every `GIT_*` and `CHECK_RECORD_*` variable. Every `{expect-commit}` argument is replaced by M and every `{expect-base}` by the head of the target that M was made on.
 7. It confirms that the target is M. `merged` is exit 0, also when the merger moved the branch and then failed, which a line on standard error says. A merger that failed and moved nothing is `refused`. Anything else is `mismatch`, exit 1, and the message says what the branch holds: a commit with another tree, with other parents, or a second commit with the same tree and parents, which no record names.
 
@@ -197,14 +254,15 @@ Before you move the target by hand, check the commit with the checks file that y
 qargi gate check --repo . --commit COMMIT --checks FILE
 ```
 
-`gate check` looks at one checks digest, the one of FILE, so it can say `pass` where `gate merge` answers `fail` because the same tree and base failed under another checks file; do not land the commit then. Add the `--pin`, `--env`, `--ledger` and `--trust` of the merge. With a remote, ask the CI verifier instead, in a new repository that holds only the commit and the records: in your own one it can find commits that CI does not have. It has to say `ci accepted`. URL is the address of the remote, PATH is where your CI has the verifier; add the `--pin` and `--env` of the merge:
+`gate check` looks at one checks digest, the one of FILE, so it can say `pass` where `gate merge` answers `fail` because the same tree and base failed under another checks file; do not land the commit then. Add the `--pin`, `--env`, `--ledger` and `--trust` of the merge. With a remote, ask the CI verifier instead, in a new repository that holds only the commit and the records: in your own one it can find commits that CI does not have. It has to say `ci accepted`. Add the `--pin` and `--env` of the merge:
 
 ```sh
 git init -q --bare ../ci.git
 git push -q ../ci.git COMMIT:refs/heads/ci
-git -C ../ci.git fetch -q URL '+refs/check-record/1/*:refs/check-record/1/*'
-python3 PATH/verify-record.py ci --repo ../ci.git --commit COMMIT --target TARGET --checks FILE --require-objects
+cd ../ci.git
 ```
+
+There, run the lines of [Record refs](#record-refs) that ask for the two refs, fetch them and call the verifier.
 
 Then `git update-ref refs/heads/INTO COMMIT TARGET` lands it. The commits to look at, and what to do when the check says no:
 
@@ -216,7 +274,7 @@ Then `git update-ref refs/heads/INTO COMMIT TARGET` lands it. The commits to loo
 
 Give `gate run` the options that you give the merge: `--pin`, `--env`, `--ledger`, `--key`, `--trust`, `--sandbox` and, except where another checks file is named, `--checks`.
 
-**With `--remote`** the gate pushes the records of the tree that the remote lacks, also when this call wrote none, fetches the record ref again and decides as `verify-record.py ci` does, with the target as the target and this call's checks and env. The trust set is the one of the target, whatever `--trust` says. Every record of the ref under this tree, base and env has to name M: a commit that only your repository holds does not count. When CI would refuse, or the push or the fetch fails, the merge is `refused` before the merger starts, and the message says why. CI accepts no pass under the profile `none`, so `gate merge --remote` does not either: leave out `--remote`, or use a sandboxed profile.
+**With `--remote`** the gate pushes the records of the tree that the remote lacks, also when this call wrote none, fetches both record refs again and decides as `verify-record.py ci` does, with the target as the target and this call's checks and env. The trust set is the one of the target, whatever `--trust` says. Every record of the ref under this tree, base and env has to name M: a commit that only your repository holds does not count. When CI would refuse, or the push or the fetch fails, the merge is `refused` before the merger starts, and the message says why. CI accepts no pass under the profile `none`, so `gate merge --remote` does not either: leave out `--remote`, or use a sandboxed profile.
 
 When CI accepts M already, for example because somebody else gated the same merge commit, records of this ledger could make it refuse M, such as an older pass that was made without `--remote`. The gate then pushes nothing, lands M, and names the records that it held back, one on a line. A fail, a run without an end, or a record that names a missing one is pushed all the same, and the merge does not land: CI has to see that evidence. When somebody else's merge commit of the same branches reached the ref while the checks ran, the gate holds its records back as well, and the merge is `refused`: CI still accepts the commit that was there first. A later `gate run --remote` that writes a record of this tree still pushes what was held back, and CI then refuses M.
 
@@ -236,11 +294,11 @@ A gate that is killed (`kill -9`, a power cut) leaves its preview ref, and no ve
 
 `run`, `merge`, `gc-subjects` and `key` sign with, or touch the records of, the lead's key, so a member's guard refuses them (`member-lead-verb`).
 
-The verdict of a key is the first row that holds: `fail` (a valid fail record, whatever else the directory holds), `invalid` (a record that is not valid, or a name that is not one), `busy` (an unfinished pending record whose lock is held), `fail` (an unfinished pending record whose lock is free: a dead run), `pass` (the last record is a valid pass), `none` (no record, or the last is `aborted`). `invalid` is no verdict: a person inspects the ledger.
+A [record of version 1](#records-of-version-1) for the same tree, base and env comes before every verdict: the word is `refused`. Else the verdict of a key is the first row that holds: `fail` (a valid fail record, whatever else the directory holds), `invalid` (a record that is not valid, or a name that is not one), `busy` (an unfinished pending record whose lock is held), `fail` (an unfinished pending record whose lock is free: a dead run), `pass` (the last record is a valid pass), `none` (no record, or the last is `aborted`). `invalid` is no verdict: a person inspects the ledger.
 
 A pass names the commit that was tested. When another commit has the same tree and base, for example after its message was changed, `run` and `check` give it the same `pass`, and a line on standard error names the tested commit. CI looks for that one, so land it, or make a new commit with another tree or on another base.
 
-On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TREE base=BASE|root digest=DIGEST env=ENV`, with a word of `pass`, `fail`, `busy`, `none`, `invalid`, `refused`, `error`, `merged` or `mismatch`.
+On exit 0 or 1 the last line of standard output is `check-record/2 WORD tree=TREE base=BASE|root digest=DIGEST env=ENV`, with a word of `pass`, `fail`, `busy`, `none`, `invalid`, `refused`, `error`, `merged` or `mismatch`.
 
 | Exit | Meaning |
 |---|---|
@@ -273,7 +331,8 @@ GATE_OTHER_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_co
 ## Stated limits
 
 - A fail can be removed unnoticed when no record left in the ref names it, directly or through others. The record refs can be rewritten by anyone who can push, and CI sees only the records that are there and those they name. A later record is no protection by itself: two runs that did not know each other's records make a fork of the tree chain, which CI accepts. So a fail, or a fail with every record that names it, can go as long as a pass is left that does not descend from it.
-- Anyone who can push to the remote can block a tree. One file in its record ref that does not belong there makes CI refuse every commit with that tree, and the `reject:` line names the file. The gate never removes a file from the ref, so a person has to, by hand: a commit on top of the ref whose tree lacks the file, pushed to the same ref. That is not enough in three cases. When a run has fetched a planted record meanwhile and named it in `tree_prev`, the tree stays refused. And the ref can lose its first root, the record that every pass has to descend from: when the planted file is a record that came with the first commit of the ref that adds one, or when a commit of the ref's history holds a directory with the all-zero id. No pass counts then. A commit with more than one parent in that history blocks the tree in the same way. CI says that the ref has no first root, or, when the planted record is itself the first root, only that each pass descends from a late root. The ref has to be deleted on the remote and pushed again, first by the seat whose ledger holds the first record of the tree, the one that the records of the others descend from; in another order the passes stay refused. A commit with another tree is a way out in every case. CI chooses to refuse here, since the other choice would let a fail be hidden.
+- Anyone who can push to the remote can block a tree. One file in its record ref that does not belong there makes CI refuse every commit with that tree, and the `reject:` line names the file. The gate never removes a file from the ref, so a person has to, by hand: a commit on top of the ref whose tree lacks the file, pushed to the same ref. That is not enough in three cases. When a run has fetched a planted record meanwhile and named it in `treePrev`, the tree stays refused. And the ref can lose its first root, the record that every pass has to descend from: when the planted file is a record that came with the first commit of the ref that adds one, or when a commit of the ref's history holds a directory with the all-zero id. No pass counts then. A commit with more than one parent in that history blocks the tree in the same way. CI says that the ref has no first root, or, when the planted record is itself the first root, only that each pass descends from a late root. The ref has to be deleted on the remote and pushed again, first by the seat whose ledger holds the first record of the tree, the one that the records of the others descend from; in another order the passes stay refused. A commit with another tree is a way out in every case. CI chooses to refuse here, since the other choice would let a fail be hidden.
+- Anyone who can push can also block a tree, under one base and env, with one file in the history of `refs/check-record/1/TREE`. A commit on top does not help there: the ref has to go, or the commit gets another tree. A ref named `refs/check-record/2` makes the server refuse every push of records until somebody deletes it there.
 - A fail is final in the ledger that holds it. A run with another ledger or another principal, which has not fetched the record refs, starts afresh, and only CI, which reads the records of every principal, sees both.
 - A record states what the holder of a listed key signed. Whoever has the key can sign a pass for checks that never ran. The env id is a name the caller chose, and the version of the tools on the host is in no record: neither is measured.
 - The log holds what the gate read from a step. A step can hold back output, or read its own pipe and take back output that the gate has not read yet. Under the profile `none` it can also write to the ledger's files, the log included.
