@@ -313,16 +313,16 @@ def remote_fetch(repo, remote, tree):
         raise RemoteError(str(e) or e.__class__.__name__)
 
 
-def remote_push(repo, remote, ledger, tree, report=None, judge=None):
+def remote_push(repo, remote, ledger, tree, report=None, judge=None, need=()):
     """Spec 9.3: push this ledger's records of TREE (ledger: a CR.Ledger, or its root directory) to REMOTE as a fast-forward of
     refs/check-record/2/<tree>, and no other ref -> gate_refs.PushResult. Never raises: a failed fetch, a conflict, a rejection or an
-    error of the push is reported through report (default: say) and returned, and the records stand in the ledger. judge: as
-    gate_refs.push_records takes it; what it holds back is not reported."""
+    error of the push is reported through report (default: say) and returned, and the records stand in the ledger. judge, need:
+    as gate_refs.push_records takes them; what the judge holds back is not reported."""
     report = report or say
     if not isinstance(ledger, CR.Ledger):
         ledger = CR.Ledger(ledger)
     try:
-        return GR.push_records(repo.path, remote, ledger, tree, report=report, judge=judge)
+        return GR.push_records(repo.path, remote, ledger, tree, report=report, judge=judge, need=need)
     except Exception as e:                 # push_records reports its own failures; anything else is a defect, and still not the verb's result
         report('refs/check-record/2/%s not pushed to %s: %s: %s' % (tree, remote, e.__class__.__name__, e))
         return GR.PushResult('failed', detail=str(e))
@@ -705,10 +705,16 @@ class Gate:
         return word
 
     pushable = False
+    have = frozenset()  # the records of the key that this run saw or wrote
+
+    def _append(self, obj):
+        rel, data, sha = self.ledger.append(self.key, obj, self.signer, known=self.known)
+        self.have.add(rel)
+        return data, sha
 
     def push_records(self):
         self.push = 'begun'
-        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self._judge)
+        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self._judge, need=self.have)
         self.push = 'done'
         return res
 
@@ -817,6 +823,7 @@ class Gate:
             raise Stop('refused', key, why)
         # step 7: the verdict of the key
         res = CR.verify_key(self.ledger, key, self.trust, objects=self.repo.gr.subject, checks=self.priv, lock='free')
+        self.have = {os.path.join(CR.key_relpath(key), r.name) for r in res.records}
         if res.verdict == 'pass':
             raise Stop('pass', key)
         if res.verdict == 'invalid':
@@ -851,7 +858,7 @@ class Gate:
                                     self.priv.checks_object(), steps, runner, CR.stamp())
         try:
             with SIGNALS.held():
-                rel, data, sha = self.ledger.append(key, pending, self.signer, known=self.known)
+                data, sha = self._append(pending)
                 self.pending_written = True
                 self.pushable = True
         except CR.LockTimeout as e:
@@ -861,7 +868,7 @@ class Gate:
         except Exception as e:
             raise Stop('error', key, 'the pending record cannot be written or signed: %s' % e)
         self.pending, self.pending_sha = CR.read_record(data).obj, sha
-        self.pending_name = os.path.basename(rel)
+        self.pending_name = '%04d.pending.json' % seq
         # step 10: the log, the private clone, its clean check and the first snapshot. No step has run: any error here (an OSError,
         # a Refused or ValueError of the view, a defect) is an aborted run, which is no verdict, never a pending record left to count
         # as a fail (spec 6.9). A signal (Terminated) is not an error: it leaves the pending record, as everywhere else.
@@ -1009,7 +1016,7 @@ class Gate:
                               reason=reason)
         try:
             with SIGNALS.held():
-                self.ledger.append(key, obj, self.signer, known=self.known)
+                self._append(obj)
                 self.last_written = result
         except CR.LedgerError as e:
             raise Stop('invalid', key, 'the ledger refuses the %s record: %s (the pending record stays and counts as a fail)' % (result, e))
@@ -1037,7 +1044,7 @@ class Gate:
         obj = CR.aborted_record(self.pending, self.pending_sha, CR.stamp(), log)
         try:
             with SIGNALS.held():
-                self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self._append(obj)
                 self.last_written = 'aborted'
         except Exception as e:
             say('the aborted record cannot be written: %s (the pending record stays and counts as a fail once this run is over)' % e)
@@ -1052,7 +1059,7 @@ class Gate:
         obj = CR.interrupted_record(pending_rec.obj, pending_rec.sha, CR.stamp(), host=self.host, tool=self.tool)
         try:
             with SIGNALS.held():
-                self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self._append(obj)
                 self.last_written = 'fail'
                 self.pushable = True
         except CR.LedgerError as e:

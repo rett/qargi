@@ -800,6 +800,21 @@ class LedgerMirror(unittest.TestCase):
                     self.assertIsNone(w.remote_tip())
         self.assertEqual(w.push()[0].status, 'pushed')
 
+    def test_a_record_that_is_gone_is_no_record_that_the_remote_has(self):
+        w = World(self)
+        key, out = w.run()
+        need = [rel for rel, _, _ in out]
+        for gone in (w.tree, need[-1]):
+            with self.subTest(gone=gone):
+                path = os.path.join(w.ledger[A].base, gone)
+                os.rename(path, w.tmp + '/away')
+                res, msgs = w.push(need=need)
+                os.rename(w.tmp + '/away', path)
+                self.assertEqual(res.status, 'failed')
+                self.assertIn('is not in the ledger any more', msgs[0])
+                self.assertIsNone(w.remote_tip())
+        self.assertEqual(w.push(need=need)[0].status, 'pushed')
+
     def test_unreadable_signer(self):
         w = World(self)
         key, _ = w.run()

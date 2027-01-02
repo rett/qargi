@@ -244,9 +244,10 @@ def _signer(data, path):
         raise MirrorError('%s is not readable: %s' % (path, e))
 
 
-def ledger_mirror(ledger, tree):
+def ledger_mirror(ledger, tree, need=()):
+    """need: paths below the ledger's directory that have to be there."""
     ref_name(tree)
-    out = {}
+    out, need = {}, set(need)
     try:
         found = ledger.walk(tree)
     except OSError as e:
@@ -256,6 +257,9 @@ def ledger_mirror(ledger, tree):
         if data is None:
             continue
         out['/'.join((f.base, f.digest, f.env, _signer(data, f.path), f.name))] = data
+        need.discard(os.path.join(tree, f.base, f.digest, f.env, f.name))
+    if need:
+        raise MirrorError('the record %s is not in the ledger any more' % os.path.join(ledger.base, min(need)))
     return out
 
 
@@ -388,9 +392,9 @@ class PushResult:
                                                                                    self.conflicts, self.detail)
 
 
-def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None):
+def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None, need=()):
     """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip, old tip, COMMIT, {mirror path: bytes added}) is asked before each
-    push, again after a lost race: a text from it stops the call with nothing pushed (`held`)."""
+    push, again after a lost race: a text from it stops the call with nothing pushed (`held`). need: as ledger_mirror takes it."""
     report = report or _stderr
     try:
         ref = ref_name(tree)
@@ -407,7 +411,7 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
             try:
                 tips = _Tips(repo, remote, tree, timeout)
                 tip = tips.tip
-                files = ledger_mirror(ledger, tree)
+                files = ledger_mirror(ledger, tree, need)
                 what, val = _union_commit(repo, tree, tip, files)
             except (RefError, MirrorError, C.UsageError) as e:
                 report('%s not pushed to %s: %s' % (ref, remote, e))

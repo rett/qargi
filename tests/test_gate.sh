@@ -663,13 +663,28 @@ have=$(recs_of "$T/LS14"); ln -s "$T/LS14.d" "$lk"; run rgate "$T/LS14" --checks
 run rgate "$T/LS14" --checks "$T/pass" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && [ "$(onref fail)" = 1 ]; } && ok "without the link the same call writes the fail and pushes it" || { no "the killed run without the link (rc=$RC)"; shown; }
 
-printf 'late ln -s "%s" "%s"; false\n' "$T/LS14.d" "$lk" > "$T/late.c"
+printf 'a false\n# seen\n' > "$T/seen"; printf 'late ln -s "%s" "%s"; false\n' "$T/LS14.d" "$lk" > "$T/late.c"
 run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && grep -qF "'$lk'" "$T/e" && [ "$(onref fail)" = 1 ]; } && ok "a link that appears during the steps: the fail is written, and the message names the link that stops the push" || { no "a link during the steps (rc=$RC)"; shown; }
 unlink "$lk"; have=$(recs_of "$T/LS14"); run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && [ "$(recs_of "$T/LS14")" = "$have" ] && [ "$(onref fail)" = 2 ]; } && ok "without the link the same call pushes that fail and runs nothing" || { no "the push of an earlier fail (rc=$RC)"; shown; }
 was=$(rtip "$DB"); run rgate "$T/LS14" --checks "$T/late.c" --remote "$DB"
 { [ "$RC" = 1 ] && word fail && [ "$(rtip "$DB")" = "$was" ] && ! grep -q 'pushed' "$T/e"; } && ok "and a further one pushes nothing" || { no "a fail that the remote has (rc=$RC)"; shown; }
+
+# the directory of the tree goes away between the last record and the push
+run python3 -I -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+real, tree = G.remote_push, sys.argv[2]
+def push(*a, **k):
+    os.rename(tree, tree + "-away")
+    try:
+        return real(*a, **k)
+    finally:
+        os.rename(tree + "-away", tree)
+G.remote_push = push
+sys.exit(G.main(sys.argv[3:]))' "$ROOT/lib" "$T/LS14/check-record-2/$TREE_S1" run --repo "$R" --ledger "$T/LS14" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --sandbox none --checks "$T/seen" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && grep -q 'is not in the ledger any more' "$T/e" && grep -q 'were not pushed to' "$T/e" && [ "$(rtip "$DB")" = "$was" ]; } && ok "records that are gone at the push: it says that nothing was pushed" || { no "the tree is gone at the push (rc=$RC)"; shown; }
 
 g update-ref refs/heads/tgts "$S1"
 sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
