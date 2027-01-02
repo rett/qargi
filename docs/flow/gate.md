@@ -157,10 +157,35 @@ LEDGER/check-record-2/
 
 - A run writes a signed pending record before it makes the clone, and a signed `pass` or `fail` record at its end. Any error between the pending record and the first step (the log, the clone, its clean check, the view of the sandbox, a defect of the gate itself) writes an `aborted` record, which is no verdict, and the key starts again. An error after the first step has started is a final fail. A gate stopped by SIGTERM, SIGINT or SIGHUP leaves its pending record, which the next run of the key turns into a fail with the reason `interrupted`. When it was stopped after its last record, that record holds and the message names it. With `--remote` the message also says that the records did not reach the remote, or may not have: the same call again pushes them, except after a pass. A key that has its pass pushes nothing, so the next `run --remote` that writes a record of the same tree does it then, for example a passing one with another checks file. A key that has its fail writes nothing either, but a `run --remote` of it pushes the records of the tree when the remote lacks one of this key.
 - A record file is never overwritten or removed. Every record also names the previous record of the whole ledger (`ledgerSeq` and `ledgerPrev`, with `HEAD` naming the last), and the previous record of its tree (`treePrev`), so a deleted record shows when a later one names it.
-- The gate writes no record while a record file of the ledger, under any key, cannot be read, or a directory of it cannot be listed or is a link to nothing: what such a file says, and where it stands in the chain, is not known. The word is `invalid`, or `error` for a directory. The message names the file. Put the exact file back, from a copy of the ledger, or from `refs/check-record/2/TREE` when its records were pushed: `TREE` is the first directory below `check-record-2`, and the bytes are the same there. Do not delete the file and do not start a new ledger, because either can lose a fail. A directory has to be made readable again, or put back in the place of the link. A link to nothing with a name that is not in the layout above stops a write too; only what was never a part of the ledger can be moved away. A key that has its verdict keeps answering it.
+- The gate writes no record while a record file of the ledger, under any key, cannot be read, or a directory of it cannot be listed or is a link to nothing: what such a file says, and where it stands in the chain, is not known. The word is `invalid`, or `error` for a directory. The message names the file and the way on: [When a record is damaged](#when-a-record-is-damaged). A directory has to be made readable again, or put back in the place of the link. A link to nothing with a name that is not in the layout above stops a write too; only what was never a part of the ledger can be moved away. A key that has its verdict keeps answering it.
 - A run holds an exclusive lock on the key directory, so two runs of one key never run together (`busy`), and the wait for the ledger-wide append lock is bounded at 60 seconds.
 - `check` reads the ledger and verifies every record (canonical form, fields, chains, signature against the trusted signers, the profile and env on their allowlists, the subject and the digest). It writes nothing, not even a lock file.
 - `gc-subjects` removes the subject refs `refs/check-record/subject/RUN` of runs that ended. A run keeps its subject reachable under that ref for as long as it runs, so a prune cannot take the objects; a run that died leaves the ref, and `gc-subjects` removes it once the run has an ending record.
+
+### When a record is damaged
+
+A record that cannot be read can be a fail, so the gate writes nothing in that ledger until the record is readable again. Never delete the file. Go on in this order, and take the next step only when the one before it does not help:
+
+1. **Make the file readable.** The cause can be a wrong owner or permission, a link in the place of the file, or a disk that is not mounted. The message gives the path and the reason.
+2. **Bring back a copy.** It has to be the exact file, byte for byte, at the same path. Look in a backup and on another machine that holds a copy of the ledger. If the records of the tree were pushed, the file is in the record ref on the remote, with the signer's name as one more directory. `TREE/BASE/DIGEST/ENV/NAME` is the path of the file below `check-record-2`, and SIGNER is the principal that `qargi gate key` prints, if this machine signed the record:
+
+   ```sh
+   git fetch REMOTE refs/check-record/2/TREE
+   git show FETCH_HEAD:BASE/DIGEST/ENV/SIGNER/NAME > copy.json
+   ```
+
+   Then put `copy.json` in the place of the damaged file.
+3. **If there is no copy anywhere, start a new ledger.** Stop every gate that uses the ledger, and put the whole directory `LEDGER/check-record-2` aside, out of `LEDGER`. Never delete it, and never take out the damaged record alone. Leave `LEDGER/check-record-1` where it is. The next run makes a new `check-record-2`.
+
+The third step has a cost, so a person decides on it:
+
+- Every fail that is recorded only in the old ledger is forgotten. Content that failed there can be tested again and pass. A run that died is forgotten in the same way. `find OLD -name '*.fail.json'` lists the fails that the old directory OLD still names; the damaged record may have been one too.
+- Records that were not pushed stay out of the remote, so CI never sees a fail among them.
+- The records on the remote stay, and CI goes on reading them. For content that has some there, the gate runs the checks again but cannot push its new records under the same names, and CI keeps judging by the old ones. Change the content or the base there.
+
+Afterwards, or after a copy is back, `python3 tests/conformance/check-record/verify-record.py audit LEDGER` in a checkout of qargi has to say `audit intact`.
+
+The order is the same when `HEAD` is missing or does not fit the records, or when a directory of the ledger is lost. `HEAD` and the logs are never pushed, so only a copy of the ledger has them.
 
 ## Records of version 1
 

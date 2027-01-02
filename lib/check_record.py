@@ -1088,6 +1088,7 @@ def lock_held(keydir):
     return False
 
 
+WAY_ON = '. The steps are in docs/flow/gate.md, "When a record is damaged"'
 LOCK_REOPENS = 100  # when the directory disappears or the path changes
 
 
@@ -1574,7 +1575,7 @@ class Ledger:
         except UnicodeDecodeError:
             m = None
         if not m or not _safe_relpath(m.group(3)):
-            raise LedgerError('HEAD is not `LEDGERSEQ HASH PATH`')
+            raise LedgerError('HEAD is not `LEDGERSEQ HASH PATH`' + WAY_ON)
         return int(m.group(1)), m.group(2), m.group(3)
 
     def _write_head(self, seq, sha, relpath):
@@ -1591,24 +1592,27 @@ class Ledger:
             try:
                 rec = read_record(_read_record_file(path))
             except (OSError, ValueError) as e:
-                raise LedgerError('the record %s cannot be read (%s), and nothing is written until the exact file is back: take it from a copy of the '
-                                  'ledger, or from refs/check-record/2/%s if it was pushed. Do not delete it and do not start a new ledger: that can '
-                                  'lose a fail' % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1]))
+                raise LedgerError('the record %s cannot be read (%s), and nothing is written in the ledger until this is cleared. Make the file readable, or bring '
+                                  'back the exact file: from a backup, from another machine, or from refs/check-record/2/%s of the remote if it was pushed. '
+                                  'Never delete it: it can be a fail. Only if there is no copy anywhere: put the whole directory %s aside, never delete it, and '
+                                  'the next run starts a new ledger. That has a cost: fails recorded only in the old one are forgotten, so content that failed '
+                                  'there can be tested again and pass%s'
+                                  % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1], ascii(self.base)[1:-1], WAY_ON))
             recs.append((rel, rec.obj['ledger_seq'], rec.obj['ledger_prev'], rec.sha))
         head = self.head()
         if head is None:
             if recs:
-                raise LedgerError('HEAD is absent while the ledger holds records')
+                raise LedgerError('HEAD is absent while the ledger holds records' + WAY_ON)
             return None, None
         hseq, hsha, hrel = head
         if not any(r[0] == os.path.normpath(hrel) and r[1] == hseq and r[3] == hsha for r in recs):
-            raise LedgerError('HEAD names %s with ledgerSeq %d and the hash %s, and no such record is present' % (hrel, hseq, hsha))
+            raise LedgerError('HEAD names %s with ledgerSeq %d and the hash %s, and no such record is present' % (hrel, hseq, hsha) + WAY_ON)
         nxt = [r for r in recs if r[1] == hseq + 1 and r[2] == hsha]
         if len(nxt) == 1:
             hseq, hsha, hrel = nxt[0][1], nxt[0][3], nxt[0][0]
             self._write_head(hseq, hsha, hrel)
         if any(r[1] > hseq for r in recs):
-            raise LedgerError('the ledger holds a record above HEAD (ledgerSeq %d) that the one repair does not cover' % hseq)
+            raise LedgerError('the ledger holds a record above HEAD (ledgerSeq %d) that the one repair does not cover' % hseq + WAY_ON)
         return hseq, hsha
 
     def append_lock(self, timeout=MAX_LOCK_WAIT):

@@ -957,8 +957,13 @@ run vgate run "$T/LV" --commit "$on2"; vnone "and a second branch with a set of 
 l=$T/LU1; run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } || no "(setup) a pass"
 bad=$l/check-record-2/$S1/root/$(printf 'd%.0s' {1..64})/none/0001.fail.json; mkdir -p "$(dirname "$bad")"; echo cut > "$bad"; have=$(recs_of "$l")
 run rgate "$l" --checks "$T/other"
-{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && grep -qF "or from refs/check-record/2/$S1 if it was pushed. Do not delete it and do not start a new ledger" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && grep -qF "refs/check-record/2/$S1 of the remote if it was pushed" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
 run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } && ok "and the key that has its pass keeps it" || { no "the pass beside an unreadable record (rc=$RC)"; shown; }
+cp -a "$l" "$T/LU2"; run rgate "$T/LU2" --checks "$T/other"
+grep -qE "Make the file readable, or bring back the exact file: .*Never delete it.*Only if there is no copy anywhere: put the whole directory $T/LU2/check-record-2 aside, never delete it, .*fails recorded only in the old one are forgotten, .*tested again and pass.*docs/flow/gate\.md, \"When a record is damaged\"" "$T/e" \
+  && grep -qx '### When a record is damaged' "$ROOT/docs/flow/gate.md" && ok "the message gives the way out in its order, with what a new ledger costs" || { no "the way out in the message"; shown; }
+mv "$T/LU2/check-record-2" "$T/LU2-old"; run rgate "$T/LU2" --checks "$T/other"
+{ [ "$RC" = 0 ] && word pass && [ -e "$T/LU2-old${bad#"$l/check-record-2"}" ]; } && ok "with the whole directory put aside, the next run starts a new ledger" || { no "a run after the ledger was put aside (rc=$RC)"; shown; }
 rm "$bad"; printf 'a echo cut > "%s"\n' "$bad" > "$T/cutter"
 run rgate "$l" --checks "$T/cutter"
 { [ "$RC" = 1 ] && word invalid; } && ok "a record that a step damages: the run ends without a pass" || { no "a step that writes into the ledger (rc=$RC)"; shown; }
