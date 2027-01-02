@@ -146,7 +146,7 @@ B=$T/boot; git init -q -b master "$B"
 bcommit() { git -C "$B" -c gpg.format=ssh -c "user.signingkey=$T/keys/$1" commit -q ${1:+-S} -m "$2"; }
 trust() {  # write the three trust files into the work tree and stage them
   mkdir -p "$B/.check-record"
-  printf 'gate@test.invalid namespaces="check-record/1" %s\n' "$(pub gate)" > "$B/.check-record/allowed_signers"
+  printf 'gate@test.invalid namespaces="check-record/2" %s\n' "$(pub gate)" > "$B/.check-record/allowed_signers"
   printf 'default %s\n' "$ZERO64" > "$B/.check-record/sandbox_profiles"
   printf 'none\n' > "$B/.check-record/envs"
   git -C "$B" add .check-record
@@ -204,7 +204,7 @@ vb "$SIGNERS" "$E1"
 NL=$'\n'
 branch newline; trust; echo x > "$B/x$NL::error::forged"; git -C "$B" add -A; bcommit owner "a trust set and a name"; N1=$(git -C "$B" rev-parse HEAD)
 vb "$SIGNERS" "$N1"
-[ $rc = 1 ] && grep -q "bootstrap transition $N1: bootstrap rejected: item 2" "$T/o" && grep -qF "A 'x\\n::error::forged'" "$T/o" && ! grep -q '^::' "$T/o" \
+[ $rc = 1 ] && grep -q "bootstrap transition $N1: bootstrap rejected: item 2" "$T/o" && grep -qF "adds 'x\\n::error::forged'" "$T/o" && ! grep -q '^::' "$T/o" \
   && ok "a path name with a newline is printed escaped: no line of the log is the subject's" || no "newline path: rc=$rc $(o)"
 FV=$T/fakever; mkdir -p "$FV/tests/conformance/check-record"; ln -s "$ROOT/lib" "$FV/lib"
 printf 'import sys\nprint("bootstrap rejected: item 2: (A x\\n::add-mask::forged)")\nsys.exit(1)\n' > "$FV/tests/conformance/check-record/verify-record.py"
