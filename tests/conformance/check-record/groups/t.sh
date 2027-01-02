@@ -341,3 +341,44 @@ fx_T27() {
     t_refused "a bind of ${paths[$i]}" --commit "$TS" --checks "$CHECKS" --sandbox "wt$i"
   done
 }
+
+# a profile file of more than 1048576 bytes (spec 6.4). It follows every other rule, as the small one of the same form shows.
+fx_T28() {
+  t_setup
+  local value i small big
+  local -a sets=()
+  printf -v value '%*s' 4096 ''
+  value=${value// /x}
+  for ((i = 100; i < 360; i++)); do sets+=(--set "V$i=$value"); done
+  small=$(t_profile small --pass-fix "${sets[@]:0:4}"); big=$(t_profile big --pass-fix "${sets[@]}")
+  [ "$(wc -c < "$P/big.json")" -gt 1048576 ] || fail "the profile is not larger than 1 MiB"
+  t_list small "$small" big "$big"
+  t_refused "a profile of more than 1 MiB" --commit "$TS" --checks "$CHECKS" --sandbox big
+  gate run --commit "$TS" --checks "$CHECKS" --sandbox small
+  expect_status 0 pass
+}
+
+# a trust file has at most 1048576 bytes: in the base, in the subject and with --trust (spec 10.3)
+fx_T29() {
+  t_setup
+  local f g s text pad d=$FX/trust
+  local -a full=()
+  mkdir "$d" || fail "cannot make the trust directory"
+  for f in allowed_signers sandbox_profiles envs; do
+    text=$(cr_git -C "$REPO" show "$B0:.check-record/$f") || fail "cannot read $f of B0"
+    printf -v pad '%*s' $((1048576 - ${#text} - 3)) ''
+    text+="\n#$pad"
+    full+=(".check-record/$f=$text\n")
+    s=$(t_b0_with ".check-record/$f=${text}x\n") || fail "cannot make the base"
+    expect_eq "$(cr_git -C "$REPO" cat-file -s "$s:.check-record/$f")" 1048577 "the size of $f"
+    t_refused "a base with $f of 1048577 bytes" --commit "$s" --checks "$CHECKS"
+    for g in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$s:.check-record/$g" > "$d/$g" || fail "cannot write $g"; done
+    t_refused "--trust with $f of 1048577 bytes" --commit "$S1" --checks "$CHECKS" --trust "$d"
+    s=$(mkc "$REPO" "$S1" 'a large trust file' ".check-record/$f=${text}x\n") || fail "cannot make the subject"
+    t_refused "a subject with $f of 1048577 bytes" --commit "$s" --checks "$CHECKS"
+  done
+  s=$(t_b0_with "${full[@]}") || fail "cannot make the base"
+  expect_eq "$(cr_git -C "$REPO" cat-file -s "$s:.check-record/envs")" 1048576 "the size of envs"
+  gate run --commit "$s" --checks "$CHECKS"
+  expect_status 0 pass
+}
