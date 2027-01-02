@@ -129,8 +129,7 @@ def _drop_ref(repo, ref, oid):
 
 
 def _on_server(repo, remote, refs, timeout):
-    """-> {ref: oid} of those of REFS that the server has, from one question. The names are compared whole: ls-remote also gives a ref whose name only
-    ends in the one asked for."""
+    """-> {ref: oid} of those of REFS that the server has. ls-remote also gives a ref whose name only ends in the one asked for."""
     rc, out, err = _git(repo, ['ls-remote', '--', remote] + refs, timeout=timeout)
     if rc != 0:
         raise RefError('cannot fetch %s from %s: %s' % (' and '.join(refs), remote, _tail(err)))
@@ -138,8 +137,7 @@ def _on_server(repo, remote, refs, timeout):
 
 
 class _Tips:
-    """The refs of version 2 and 1 of one tree, fetched together into private refs that drop() removes. tip and old: an oid, or None when the server does
-    not have the ref. tip is a commit; old can be anything, and whoever looks into it has to refuse what is no commit."""
+    """Both refs of one tree, fetched into private refs that drop() removes. tip and old are None when the server lacks the ref; old may be no commit."""
 
     def __init__(self, repo, remote, tree, timeout):
         self.repo, self.priv = repo, {}
@@ -158,7 +156,7 @@ class _Tips:
                 break
             for p in priv.values():
                 _drop_ref(repo, p, _rev(repo, p))
-            if not (again and NO_REF_RE.search(err)):  # with it, a ref went away between the question and the fetch
+            if not (again and NO_REF_RE.search(err)):  # the ref went away since the question
                 raise RefError('cannot fetch %s from %s: %s' % (' and '.join(there), remote, _tail(err)))
         try:
             for r, (p, oid) in self.priv.items():
@@ -180,8 +178,7 @@ class _Tips:
 
 
 class Fetched:
-    """.tip None: the remote has no such ref. .old_tip: what the ref of version 1 names there, or None. .files: {mirror path: bytes, or None for an entry
-    that is no regular file}. .records: the bytes of its record files."""
+    """.tip, .old_tip: None without the ref. .files: {mirror path: bytes, or None for an entry that is no regular file}. .records: their record bytes."""
 
     def __init__(self, tree, remote, tip, files, old_tip=None):
         self.tree, self.remote, self.tip, self.files, self.old_tip = tree, remote, tip, files, old_tip
@@ -214,7 +211,6 @@ def tree_prev(ledger, tree, fetched=None):
 
 
 def _read_regular(path, limit):
-    """None for a link or anything else that is no regular file."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -393,8 +389,8 @@ class PushResult:
 
 
 def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None):
-    """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip or None, the tip of the ref of version 1 or None, COMMIT, {mirror path:
-    bytes added}) is asked before each push, again after a lost race: a text from it stops the call with nothing pushed (`held`)."""
+    """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip, old tip, COMMIT, {mirror path: bytes added}) is asked before each
+    push, again after a lost race: a text from it stops the call with nothing pushed (`held`)."""
     report = report or _stderr
     try:
         ref = ref_name(tree)
@@ -440,7 +436,7 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                 return PushResult('pushed', n, commit, detail=detail)
             if outcome == 'rejected':
                 try:
-                    if _on_server(repo, remote, [ref], timeout).get(ref) != tip:  # the remote's compare-and-swap lost a race: the ref moved after the fetch
+                    if _on_server(repo, remote, [ref], timeout).get(ref) != tip:  # lost a race
                         outcome = 'non-ff'
                 except RefError:
                     pass

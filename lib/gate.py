@@ -305,9 +305,8 @@ class RemoteError(Exception):
 
 def remote_fetch(repo, remote, tree):
     """Spec 6.1 step 5 and 9.4: fetch refs/check-record/2/<tree> of REMOTE, and the ref of version 1, into private refs of the real repository
-    (dropped again before the call returns) -> gate_refs.Fetched. Its .records are the records of the fetched mirror, from every principal (none when the ref
-    does not exist there): every record of the run passes them to Ledger.append as `known`, which computes tree_prev from them and the
-    ledger's own records of the tree. RemoteError when the fetch fails for any other reason."""
+    -> gate_refs.Fetched. Every record of the run passes its .records, those of every principal there, to Ledger.append as `known`. RemoteError
+    when the fetch fails for any reason but a missing ref."""
     try:
         return GR.fetch(repo.path, remote, tree)
     except (GR.RefError, CR.UsageError, ValueError) as e:
