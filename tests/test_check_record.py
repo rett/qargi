@@ -1245,7 +1245,14 @@ class LedgerChain(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.w.run('pending', private=other)
             os.chmod(elsewhere, 0o700)
+        for gone in ('c' * 40 + '/root/' + 'e' * 64, 'c' * 40 + '/' + 'f' * 40, 'f' * 40, 'c' * 40 + '/root/' + 'd' * 64 + '/.env'):
+            with self.subTest(link=gone):
+                os.symlink('nowhere', os.path.join(self.L.base, gone))
+                with self.assertRaisesRegex(FileNotFoundError, gone):
+                    self.w.run('pending', private=other)
+                os.unlink(os.path.join(self.L.base, gone))
         self.assertFalse(os.path.exists(os.path.join(self.L.keydir(self.w.key(private=other)), '0000.pending.json')))
+        os.symlink('me@host.1:1', os.path.join(self.L.base, '.#HEAD'))
         _, out2 = self.w.run('pass', private=other)
         self.assertEqual(flat(out2[0][1])['ledger_seq'], 2)
 

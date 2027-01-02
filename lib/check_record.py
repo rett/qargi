@@ -1455,13 +1455,20 @@ def _place_new(tmp, path):
 
 def _record_files(base, depth=4, onerror=None):
     """depth: 4 below a ledger's check-record-2/, 3 below the directory of one tree. onerror: as os.walk takes it, which else passes over a directory
-    that cannot be listed."""
+    that cannot be listed or is a link to nothing."""
     out = []
     for dirpath, dirnames, filenames in os.walk(base, onerror=onerror):
         rel = os.path.relpath(dirpath, base)
         level = 0 if rel == '.' else rel.count(os.sep) + 1
         dirnames.sort()
         if level != depth:
+            for name in filenames if onerror else ():
+                path = os.path.join(dirpath, name)
+                if os.path.islink(path) and (level == depth - 1 or not name.startswith('.')):  # above an env, a dot name is an editor's lock link
+                    try:
+                        os.stat(path)
+                    except OSError as e:
+                        onerror(e)
             continue
         dirnames[:] = []
         for name in sorted(filenames):
