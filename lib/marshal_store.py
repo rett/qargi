@@ -1226,14 +1226,24 @@ def overlaps(ctx, name, files_cache):
     return res
 
 
+_parsed = {}
+
+
 def registry_lines(ctx):
-    """One record per run directory (its last line wins), for this repository only; a line that names no repository is kept."""
+    """One record per run directory (its last line wins), for this repository only; a line that names no repository is kept.
+    Calls share the records: never change one."""
     p = os.path.join(ctx.state, "local-runs.jsonl")
     try:
-        lines = open(p).read().splitlines()
+        text = open(p).read()
     except OSError:
         return []
     rp = os.path.realpath(ctx.repo) if ctx.repo else ""
+    if _parsed.get("key") != (rp, text):
+        _parsed.update(key=(rp, text), rows=_registry_rows(text.splitlines(), rp))
+    return list(_parsed["rows"])
+
+
+def _registry_rows(lines, rp):
     runs, order, real = {}, [], {}
     for ln in lines:
         try:

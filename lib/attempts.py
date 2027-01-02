@@ -93,10 +93,19 @@ def _pairs(pairs):
     return obj
 
 
+def _constant(_):
+    need(False, "invalid JSON constant")
+
+
+# json.loads with a hook makes one of these for each call
+_DECODER = json.JSONDecoder(object_pairs_hook=_pairs, parse_constant=_constant)
+
+
 def decode(data):
     try:
-        return json.loads(data, object_pairs_hook=_pairs,
-                          parse_constant=lambda _: need(False, "invalid JSON constant"))
+        if isinstance(data, (bytes, bytearray)):
+            data = data.decode(json.detect_encoding(data), "surrogatepass")
+        return _DECODER.decode(data)
     except (ValueError, RecursionError, UnicodeError) as e:
         raise Refuse("malformed lifecycle JSON") from e
 
@@ -275,7 +284,7 @@ def path_spellings(path, links):
         if part == "..":
             resolved = os.path.dirname(resolved)
             continue
-        entry = os.path.join(resolved, part)
+        entry = "%s/%s" % ("" if resolved == "/" else resolved, part)
         try:
             link = stat.S_ISLNK(os.lstat(entry).st_mode)
         except FileNotFoundError:
@@ -326,6 +335,23 @@ def removal_roots(paths):
     return roots
 
 
+_rows = (None, None)  # the last registry _registered read and its rows
+
+
+def _registered(data):
+    """Every row, for a reader that changes none. One that cannot be read refuses. The caller reads the file each time; the same bytes are parsed once."""
+    global _rows
+    if _rows[0] != data:
+        rows = []
+        for line in data.splitlines():
+            need(len(line) <= MAX_RECORD, "oversized registry line")
+            row = decode(line.decode("utf-8"))
+            need(type(row) is dict and isinstance(row.get("run"), str), "missing registered run")
+            rows.append(row)
+        _rows = (data, rows)
+    return _rows[1]
+
+
 def check_removal(fd, roots, owner=None, *, publication=False):
     """Under the registry lock. Never collapse duplicate rows or filter by project."""
     try:
@@ -339,10 +365,8 @@ def check_removal(fd, roots, owner=None, *, publication=False):
         found = False
         held = False
         owner_held = False
-        for line in data.splitlines():
-            need(len(line) <= MAX_RECORD, "oversized registry line")
-            row = decode(line.decode("utf-8"))
-            need(type(row) is dict and isinstance(row.get("run"), str), "missing registered run")
+        below = tuple(r + "/" for r in roots if r not in ("", "/"))
+        for row in _registered(data):
             own = owner is not None and os.path.basename(row["run"]) == os.path.basename(owner)
             if own:
                 need(row["run"] == owner and not found, "ambiguous cleanup owner")
@@ -357,7 +381,7 @@ def check_removal(fd, roots, owner=None, *, publication=False):
                 continue
             _, paths = registered_paths(row)
             for path in paths:
-                if any(parent in roots for parent in ancestors(path)):
+                if path in roots or path.startswith(below) or "/" in roots:
                     if own:
                         owner_held = True
                     else:
@@ -601,9 +625,15 @@ def check_allocation(scratch, parent):
         raise Refuse(str(e)) from e
 
 
+_row_line = ()  # (data, run_id, run, line of the row or None) of the last search: every caller reads the file again, and the same bytes have the same answer
+
+
 def registry_row(data, run_id, run):
     """The row, or None. Refuses an oversized line, an unparseable line that holds the id, a second line with it, and the id under another path."""
-    found = None
+    global _row_line
+    if _row_line[:3] == (data, run_id, run):
+        return None if _row_line[3] is None else decode(_row_line[3])
+    found = held = None
     name = run_id.encode()
     for line in data.splitlines():
         need(len(line) <= MAX_RECORD, "oversized registry line")
@@ -620,7 +650,8 @@ def registry_row(data, run_id, run):
             continue
         if os.path.basename(row["run"]) == run_id:
             need(row["run"] == run and found is None, "ambiguous lifecycle run id in registry")
-            found = row
+            found, held = row, line
+    _row_line = (data, run_id, run, held)
     return found
 
 
