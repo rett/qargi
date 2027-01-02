@@ -1488,8 +1488,9 @@ def _record_files(base, depth=4, onerror=None):
     return out
 
 
-def _raise(e):
-    raise e
+def _unlisted(e):
+    raise OSError(e.errno, '%s, and nothing is written in the ledger until this is cleared. Put the directory itself in the place of a link to nothing, or make '
+                           'the directory readable. Only what was never a part of the ledger can be moved away' % e.strerror, e.filename)
 
 
 def _read_record_file(path):
@@ -1586,7 +1587,7 @@ class Ledger:
         write that was interrupted before HEAD moved, becomes HEAD. Anything else that does not fit is a LedgerError, a record that cannot be read
         included: where it stands in the chain, and whether it is a fail, is not known. OSError for a directory that cannot be listed."""
         recs = []
-        for rel, path in _record_files(self.base, onerror=_raise):
+        for rel, path in _record_files(self.base, onerror=_unlisted):
             try:
                 rec = read_record(_read_record_file(path))
             except (OSError, ValueError) as e:

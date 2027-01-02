@@ -1244,10 +1244,10 @@ class LedgerChain(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.w.run('pending', private=other)
             os.chmod(elsewhere, 0o700)
-        for gone in ('c' * 40 + '/root/' + 'e' * 64, 'c' * 40 + '/' + 'f' * 40, 'f' * 40, 'c' * 40 + '/root/' + 'd' * 64 + '/.env'):
+        for gone in ('c' * 40 + '/root/' + 'e' * 64, 'c' * 40 + '/' + 'f' * 40, 'f' * 40, 'c' * 40 + '/root/' + 'd' * 64 + '/.env', 'zz'):
             with self.subTest(link=gone):
                 os.symlink('nowhere', os.path.join(self.L.base, gone))
-                with self.assertRaisesRegex(FileNotFoundError, gone):
+                with self.assertRaisesRegex(FileNotFoundError, 'Put the directory itself in the place of a link to nothing.*never a part of the ledger.*' + gone):
                     self.w.run('pending', private=other)
                 os.unlink(os.path.join(self.L.base, gone))
         self.assertFalse(os.path.exists(os.path.join(self.L.keydir(self.w.key(private=other)), '0000.pending.json')))
