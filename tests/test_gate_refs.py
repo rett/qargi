@@ -815,6 +815,21 @@ class LedgerMirror(unittest.TestCase):
                 self.assertIsNone(w.remote_tip())
         self.assertEqual(w.push(need=need)[0].status, 'pushed')
 
+    def test_what_is_no_file_under_the_name_of_a_record_stops_the_push(self):
+        w = World(self)
+        key, _ = w.run()
+        path = os.path.join(w.ledger[A].base, w.tree, 'root', 'd' * 64, 'none', '0000.pending.json')
+        os.makedirs(os.path.dirname(path))
+        for make, remove in ((os.mkfifo, os.unlink), (os.mkdir, os.rmdir)):
+            with self.subTest(make.__name__):
+                make(path)
+                res, msgs = w.push()
+                remove(path)
+                self.assertEqual(res.status, 'failed')
+                self.assertIn(path + ' is not a regular file', msgs[0])
+                self.assertIsNone(w.remote_tip())
+        self.assertEqual(w.push()[0].status, 'pushed')
+
     def test_unreadable_signer(self):
         w = World(self)
         key, _ = w.run()

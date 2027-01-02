@@ -213,14 +213,12 @@ def tree_prev(ledger, tree, fetched=None):
 def _read_regular(path, limit):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return None
     except OSError as e:
         raise MirrorError('cannot read %s: %s' % (path, e))
     try:
         st = os.fstat(fd)
         if not (st.st_mode & 0o170000 == 0o100000):
-            return None
+            raise MirrorError('%s is not a regular file' % path)
         if st.st_size > limit:
             raise MirrorError('%s is larger than %d bytes' % (path, limit))
         chunks, n = [], 0
@@ -254,8 +252,6 @@ def ledger_mirror(ledger, tree, need=()):
         raise MirrorError('cannot list the records of %s: %s' % (tree, e))
     for f in found:
         data = _read_regular(f.path, C.MAX_RECORD)
-        if data is None:
-            continue
         out['/'.join((f.base, f.digest, f.env, _signer(data, f.path), f.name))] = data
         need.discard(os.path.join(tree, f.base, f.digest, f.env, f.name))
     if need:
