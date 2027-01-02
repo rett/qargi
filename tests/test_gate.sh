@@ -478,6 +478,19 @@ done
 rm "$d"; mv "$T/hidden.base" "$d"; run_h "$T/hidden.c"
 { [ "$RC" = 0 ] && [ "$(git -C "$hb" ls-tree -r --name-only "refs/check-record/2/$(g rev-parse "$M^{tree}")" | grep -c '[.]\(fail\|pass\)[.]json$')" = 3 ]; } && ok "with the directories in their places the fail is pushed with the passes" || { no "the push with the directories in their places (rc=$RC)"; shown; }
 
+# the directory of the tree, and then the whole ledger, as a link
+printf 'a true\n# a linked tree\n' > "$T/hidden.t"; d=$T/LH/check-record-2/$(g rev-parse "$M^{tree}"); before=$(rrefs "$hb")
+have=$(recs_of "$T/LH"); mv "$d" "$T/LH.tree"; ln -s "$T/LH.tree" "$d"
+for rem in "$hb" ''; do
+  run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/hidden.t" --sandbox none --commit "$M" ${rem:+--remote "$rem"}
+  { [ "$RC" = 1 ] && word error && grep -qF "a link in the place of a directory of records: '$d'" "$T/e" && [ "$(rrefs "$hb")" = "$before" ]; } \
+    && ok "run ${rem:+--remote }with a link in the place of the tree's directory: error, and the place" || { no "a linked tree directory (rc=$RC)"; shown; }
+done
+unlink "$d"; mv "$T/LH.tree" "$d"; [ "$(recs_of "$T/LH")" = "$have" ] || no "a run beside a linked tree directory wrote a record"
+d=$T/LH/check-record-2; mv "$d" "$T/LH.two"; ln -s "$T/LH.two" "$d"; run_h "$T/hidden.t"
+{ [ "$RC" = 0 ] && word pass && [ "$(rrefs "$hb")" != "$before" ]; } && ok "a link in the place of the whole ledger is followed: pass, and the records are pushed" || { no "a linked ledger (rc=$RC)"; shown; }
+unlink "$d"; mv "$T/LH.two" "$d"
+
 # a link to nothing on the way to the key directory itself: only directories below $T/LH are moved, and each goes back
 run_h "$T/hidden.c"; keyd=$(sed -n 's,^check-record/2 pass tree=\([0-9a-f]*\) base=\([0-9a-f]*\) digest=\([0-9a-f]*\) env=none$,\1/\2/\3/none,p' <<<"$LAST")
 if [ -n "$keyd" ] && [ -d "$T/LH/check-record-2/$keyd" ]; then

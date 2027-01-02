@@ -45,7 +45,7 @@ made), since its --die-with-parent follows the thread that started it. No step t
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
-import contextlib, hashlib, os, re, signal, stat, subprocess, sys, time  # noqa: E401
+import errno, contextlib, hashlib, os, re, signal, stat, subprocess, sys, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -758,7 +758,10 @@ class Gate:
     def _look(self, then=None):
         """Before the first record of a run: Stop for a directory of the ledger that cannot be listed or is a link, since `treePrev` could not name a record
         there and no push could take it along. -> what THEN gives, or None."""
+        top = os.path.join(self.ledger.base, self.key.tree)
         try:
+            if os.path.islink(top):  # the look for the chain's last record does not enter it, so a final record could be refused
+                raise OSError(errno.ELOOP, 'a link in the place of a directory of records', top)
             self.ledger.walk(self.key.tree)
             return then and then()
         except OSError as e:
