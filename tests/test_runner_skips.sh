@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The skip report of tests/run.sh (SUITE_SKIPS), shown on a scratch copy. Run: tests/test_runner_skips.sh
 # Run: tests/test_runner_skips.sh
+# hermetic: allow-file skip (the fake logs written below are what the report is tried on, among them a passing case whose name holds the word)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
