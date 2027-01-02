@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One group of the check-record/1 conformance suite. Run: bash tests/test_check_record_conformance.sh PART | IMPL GROUP
+# One group of the check-record/2 conformance suite. Run: bash tests/test_check_record_conformance.sh PART | IMPL GROUP
 # PART: a group letter, other (command in GATE_OTHER_IMPL) or all. Exit 0 conformant, 1 not.
 set -u
 PARTS="C D K R P W G L S T Z N O Y V M X Q other"
@@ -23,7 +23,7 @@ SUITE=$repo/tests/conformance/check-record
 
 if [ "$IMPL" = other ] && [ -z "${GATE_OTHER_IMPL:-}" ]; then
   [ -z "${GATE_SECOND_IMPL:-}" ] || { echo "FAIL: GATE_SECOND_IMPL is not read any more: name the implementation in GATE_OTHER_IMPL" >&2; exit 1; }
-  echo "skip: GATE_OTHER_IMPL is not set; there is no other implementation to run the check-record/1 conformance suite against"
+  echo "skip: GATE_OTHER_IMPL is not set; there is no other implementation to run the check-record/2 conformance suite against"
   exit 0
 fi
 # shellcheck source=hermetic.sh
