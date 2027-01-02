@@ -13,17 +13,25 @@ is a **record**. This page shows how to check a record without installing qargi,
 
 ## What a record is
 
-A record is two files: a JSON file, and beside it a signature of that file's bytes. Here is the passing record of the
-example below. The file itself is one line; here it is split over several, and long values are cut short with `...`.
+A record is one file: an **envelope** in JSON that holds a **statement** and a signature over it, both in base64. The
+statement has the form of an [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md),
+and the envelope is the one of [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md). The type of the
+statement, `check-record/v2`, is qargi's own: no one else has reviewed or adopted it, and it may still change.
+
+Here is the statement of the passing record of the example below. In the file it is one line; here it is split over
+several, without all of its fields, and long values are cut short with `...`.
 
 ```json
-{"schema":"check-record/1","result":"pass",
- "key":{"tree":"92c5031c...","base":"fb29a38d...","checks_digest":"6a0da13c...","env":"none"},
- "subject":{"commit":"bdebbec5...","object_format":"sha1","parents":["fb29a38d..."]},
- "checks":{"file_sha256":"2d97d606...","ignored_paths":[],"pins":[]},
- "steps":[{"name":"test","command":"python3 -B test_calc.py","exit":0,"result":"pass","seconds":0}],
- "runner":{"signer":"example-signer","sandbox":{"id":"default","sha256":"aa0e0418..."},"tool":"qargi-gate/0.3.24"},
- "seq":1,"prev":"206c6a56...","ledger_seq":3,"ledger_prev":"206c6a56...","tree_prev":"206c6a56..."}
+{"_type":"https://in-toto.io/Statement/v1",
+ "subject":[{"digest":{"gitCommit":"@GOOD8@..."}}],
+ "predicateType":"https://qargi.rettware.com/check-record/v2",
+ "predicate":{"result":"pass",
+  "key":{"tree":"@TREE8@...","base":"@MAIN8@...","checksDigest":"@DIG8@...","env":"none"},
+  "parents":["@MAIN8@..."],
+  "checks":{"fileSha256":"2d97d606...","ignoredPaths":[],"pins":[]},
+  "steps":[{"name":"test","command":"python3 -B test_calc.py","exit":0,"result":"pass","seconds":0}],
+  "runner":{"signer":"example-signer","sandbox":{"id":"default","sha256":"aa0e0418..."},"tool":"@TOOL@"},
+  "seq":1,"prev":"@PREV8@...","ledgerSeq":3,"ledgerPrev":"@PREV8@...","treePrev":"@PREV8@..."}}
 ```
 
 The record claims this: the steps of this checks file ran on this tree, made on top of this base, in this sandbox, and all
@@ -32,13 +40,13 @@ of them passed.
 | Field | Meaning |
 |---|---|
 | `tree` | git's id for one exact set of files. Change one byte of one file and the id changes. |
-| `subject` | the commit that was checked, and its parents. When qargi merges after the check, it makes a new commit with the same files and parents, so your branch shows another commit id. |
+| `subject` | the commit that was checked. When qargi merges after the check, it makes a new commit with the same files and parents, so your branch shows another commit id. |
 | `base` | the commit the change was made on top of. It is the first one in `parents`. The commit that `qargi try` checks is a merge, so its record lists two parents: the first is the base (`main` before the merge), the second is the change. |
-| `checks_digest`, `file_sha256` | hashes of the **checks file**, the list of commands to run. |
+| `checksDigest`, `fileSha256` | hashes of the **checks file**, the list of commands to run. |
 | `env` | the **environment name**: a name the project chose for the kind of machine, `none` when it does not tell them apart. |
 | `signer` | the name of the key that signed. |
 | `sandbox` | the closed-off place the commands ran in: no network, and most of the machine hidden or read-only. Its **sandbox profile** is the file with these rules; the record holds the name and hash of that file. |
-| `seq`, `prev`, `ledger_seq`, `ledger_prev`, `tree_prev` | links to earlier records, each by number or by hash. Together they form a chain. The **ledger** is the directory that holds all of a project's records. |
+| `seq`, `prev`, `ledgerSeq`, `ledgerPrev`, `treePrev` | links to earlier records, each by number or by the hash of the statement. Together they form a chain. The **ledger** is the directory that holds all of a project's records. |
 
 Before the checks start, a `pending` record is written, so that a run that dies leaves a trace. The run ends with a `pass`
 or a `fail` record, or with `aborted` when it broke before the first check started.
@@ -49,7 +57,7 @@ or a `fail` record, or with `aborted` when it broke before the first check start
 - One script from this repository:
   [`tests/conformance/check-record/verify-record.py`](../../tests/conformance/check-record/verify-record.py). It is the
   **verifier**. It uses no code of qargi, only Python's standard library, `git` and `ssh-keygen`. Read it before you run
-  it: it is about 1,900 lines, and the text at its top says what it checks.
+  it: it is about 2,000 lines, and the text at its top says what it checks.
 
 Get the files with `git clone https://github.com/rett/qargi && cd qargi`. Cloning runs none of the project's code.
 
@@ -83,18 +91,32 @@ good bdebbec5f65870b480d6cb5a468148db8052fd5d
 main fb29a38dfa81bdf5ffdf839cc51803dfcec3c6fa
 ```
 
-**2. Check the signature of the passing record.** The record's path holds long ids, so let the shell find it.
+**2. Check the signature of the passing record.** The record's path holds long ids, so let the shell find it. The signature
+covers the statement behind a short header with its type and length, so the small script takes the envelope apart and writes
+both into files: `pae`, what was signed, and `sig`, the signature.
 
 ```sh
 pass=$(find records -name '*.pass.json')
-ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/1 -s "$pass.sig" < "$pass"
+parts=$(mktemp -d)
+cat > "$parts/open.py" <<'EOF'
+import base64, json, sys
+record, out = sys.argv[1:]
+envelope = json.load(open(record))
+statement = base64.b64decode(envelope["payload"])
+header = b"DSSEv1 28 application/vnd.in-toto+json %d " % len(statement)
+open(out + "/pae", "wb").write(header + statement)
+open(out + "/sig", "wb").write(base64.b64decode(envelope["signatures"][0]["sig"]))
+EOF
+python3 -I "$parts/open.py" "$pass" "$parts"
+ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/2 -s "$parts/sig" < "$parts/pae"
 ```
 
 ```text
-Good "check-record/1" signature for example-signer with ED25519 key SHA256:eFkMqka6...
+Good "check-record/2" signature for example-signer with ED25519 key SHA256:@FP8@...
 ```
 
-The last value, the fingerprint of the key, is cut short here; yours is longer.
+The last value, the fingerprint of the key, is cut short here; yours is longer. To read the statement, print `pae`:
+`cat "$parts/pae"`.
 
 **3. Check the record against the repository and the checks file.** The verifier reads all records of one run's directory.
 
@@ -140,16 +162,25 @@ python3 -I ../../tests/conformance/check-record/verify-record.py audit records
 audit intact 4
 ```
 
-**6. Change one character.** Work on a copy. Here the step's exit status `0` becomes `1`.
+**6. Change one character.** Work on a copy. Here the step's exit status `0` becomes `1`, inside the statement, and the
+envelope keeps its signature.
 
 ```sh
 work=$(mktemp -d)
 cp -R records "$work/"
 copy=$(find "$work/records" -name '*.pass.json')
-sed 's/"exit":0/"exit":1/' "$pass" > "$copy"
+cat > "$parts/change.py" <<'EOF'
+import base64, json, sys
+text = open(sys.argv[1]).read()
+payload = json.loads(text)["payload"]
+changed = base64.b64decode(payload).replace(b'"exit":0', b'"exit":1')
+open(sys.argv[1], "w").write(text.replace(payload, base64.b64encode(changed).decode()))
+EOF
+python3 -I "$parts/change.py" "$copy"
 python3 -I ../../tests/conformance/check-record/verify-record.py key "$(dirname "$copy")" \
   --repo "$repo" --require-objects --trust . --checks checks.txt || echo "the verifier exits with status $?"
-ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/1 -s "$copy.sig" < "$copy" >/dev/null 2>&1 ||
+python3 -I "$parts/open.py" "$copy" "$parts"
+ssh-keygen -Y verify -f allowed_signers -I example-signer -n check-record/2 -s "$parts/sig" < "$parts/pae" >/dev/null 2>&1 ||
   echo "ssh-keygen refuses the signature too"
 ```
 
@@ -164,17 +195,17 @@ ssh-keygen refuses the signature too
 **7. Remove the temporary directories.**
 
 ```sh
-rm -rf "$repo" "$work"
+rm -rf "$repo" "$parts" "$work"
 ```
 
 ## What the two checks prove
 
-**`ssh-keygen`** proves that these bytes were signed by a key listed in `allowed_signers` under the name you gave, for this
-purpose (`check-record/1`) and no other. It does not read the record.
+**`ssh-keygen`** proves that this statement was signed by a key listed in `allowed_signers` under the name you gave, for this
+purpose (`check-record/2`) and no other. It does not read the statement, and a `fail` has as good a signature as a `pass`.
 
 **The verifier**, called as above, also checks that:
 
-- the record is well formed;
+- the envelope, the statement and the signature have the one form that a record may have;
 - its tree and base are those of the commit in your repository;
 - the checks file you hold has the hash the record names, and the same steps;
 - each record of the run follows the one before it;
@@ -197,7 +228,7 @@ checks again.
 
 What exists today:
 
-- `qargi gate run --remote` sends a tree's records to your remote, under `refs/check-record/1/TREE`, outside your branches.
+- `qargi gate run --remote` sends a tree's records to your remote, under `refs/check-record/2/TREE`, outside your branches.
 - The verifier has a `ci` mode, which reads those records and decides whether to accept a commit.
 - There is no ready-made CI job, and qargi's own commands for finishing a branch do not read records yet.
 
@@ -208,26 +239,25 @@ tested by the [conformance suite](../../tests/conformance/check-record/README.md
 
 An **attestation** is a signed statement about a piece of software.
 [in-toto](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) defines a common form for one: a
-**subject** (what the statement is about, named by hash) and a **predicate** (what is said about it).
-[SLSA](https://slsa.dev/spec/) is a framework for supply-chain security that defines predicates of its own.
+**subject** (what the statement is about, named by hash) and a **predicate** (what is said about it). A check record has
+this form, with a predicate type of qargi's own. [SLSA](https://slsa.dev/spec/) is a framework for supply-chain security that
+defines predicates of its own.
 
 | | check record | in-toto [test result](https://github.com/in-toto/attestation/blob/main/spec/predicates/test-result.md) | SLSA [build provenance](https://slsa.dev/spec/v1.2/build-provenance) | SLSA [verification summary](https://slsa.dev/spec/v1.2/verification_summary) |
 |---|---|---|---|---|
 | says | declared checks ran on a git tree and passed or failed | tests ran on a subject, with their result | how an artifact was built | a verifier checked an artifact or a source revision against a policy |
-| subject | a git tree, with its parent commit | named by hash; `gitTree` and `gitCommit` are [defined hash names](https://github.com/in-toto/attestation/blob/main/spec/v1/digest_set.md) | the built artifact | the artifact, or the source revision |
+| subject | a git commit; the predicate names its tree and its parents | named by hash; `gitTree` and `gitCommit` are [defined hash names](https://github.com/in-toto/attestation/blob/main/spec/v1/digest_set.md) | the built artifact | the artifact, or the source revision |
 | what was run | hash of the checks file and pinned files; each step's command and exit status | `configuration` | `buildDefinition` | `policy` names what was applied |
 | result | `pass`, `fail` | `PASSED`, `WARNED`, `FAILED` | none | `PASSED`, `FAILED` |
-| signature | an SSH signature of the file's bytes, in a file beside it | an [envelope](https://github.com/in-toto/attestation/blob/main/spec/v1/envelope.md) around the statement | an envelope | an envelope |
+| signature | an SSH signature in an envelope around the statement | an [envelope](https://github.com/in-toto/attestation/blob/main/spec/v1/envelope.md) around the statement | an envelope | an envelope |
 
-A record also holds what these three define no field for: the parent as part of what was checked, and the chain to earlier
-records. qargi adds the rule that a fail is final: the same tree, parent and checks are not run
-again.
+A record also holds what these three define no field for: the tree and the parent for which the result counts, and the chain to
+earlier records. qargi adds the rule that a fail is final: the same tree, parent and checks are not run again.
 
 - A check record is not SLSA provenance. Nothing is built and no artifact is named. It does not describe a build platform,
   and qargi claims no SLSA level for a project that uses it.
-- Its nearest relative is an in-toto statement whose subject is the git tree and whose predicate is a test result. A record
-  has what such a statement needs. It also has things the predicate has no field for, and a translation would lose them.
-- qargi writes no in-toto statement today. The record's signature cannot be carried over: the recommended envelope,
-  [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md), signs the statement's type together with its
-  bytes, not the bare bytes of a record. A translated record has to be signed again, by someone who checked the original
-  first.
+- Its nearest relative is in-toto's test result. The predicate of a record is another one, because it has things that the test
+  result has no field for.
+- **Other tools can load a record, and that is not enough.** A tool that reads in-toto statements finds the commit, the type
+  and the result. It does not know this signature, which takes `ssh-keygen`. It does not look for a later `fail` or a missing
+  record either: that takes the verifier and all records of the tree.

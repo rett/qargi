@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The pages of docs/start/: their sh blocks run and print what the page shows. Run: python3 tests/test_start_pages.py"""
 import hermetic  # first: scrubs the caller's environment
-import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import base64, glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 import commands as C
@@ -176,7 +176,7 @@ class CheckARecord(unittest.TestCase):
         [sample] = [b for lang, b in blocks(read(RECORD_PAGE)) if lang == "json"]
         [path] = glob.glob(os.path.join(ROOT, "examples", "check-record", "records", "**", "*.pass.json"), recursive=True)
         with open(path, "rb") as f:
-            self.shortens(json.loads(sample), json.load(f), "record")
+            self.shortens(json.loads(sample), json.loads(base64.b64decode(json.load(f)["payload"])), "statement")
 
     def shortens(self, short, full, where):
         if isinstance(short, dict):
