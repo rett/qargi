@@ -17,6 +17,9 @@ grep -q skip <<<"$out" \
   || no "skip report"
 grep -q hidden <<<"$out" && no "listed" || ok "a second one is skipped too"
 grep -q skip <<<"$out" && ok "the skip line" || exit 1
+if true; then
+        grep -q skip <<<"$out" && ok "P2 the skip" || exit 1
+fi
 echo "ok   (running as root: the case is skipped)"
 echo "ok   a case that ran"
 echo "ok 12 - no such user # SKIP"

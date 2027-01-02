@@ -440,7 +440,7 @@ def left_out(lines, i):
     m = AFTER_AND_OR.search(line)
     if m:
         whole = statement(lines, i)
-        return not FAIL_CALL.search(whole) and "||" not in whole[whole.find(line.strip()) + m.end():]
+        return not FAIL_CALL.search(whole) and "||" not in whole[whole.find(line) + m.end():]
     m = PRINTED.search(line)
     return bool(m) and not KEPT.search(line[m.start():])
 # every rule of lint but absent and skip needs one of these in the line
