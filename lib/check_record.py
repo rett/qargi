@@ -1364,12 +1364,14 @@ LedgerFile = collections.namedtuple('LedgerFile', 'tree base digest env name pat
 
 
 def _layout_dirs(d, ok):
-    """Links are left out."""
     try:
         with os.scandir(d) as it:
             entries = sorted(it, key=lambda e: e.name)
     except FileNotFoundError:
         return []
+    for e in entries:
+        if e.is_symlink() and ok(e.name):
+            raise OSError(errno.ELOOP, 'a link in the place of a directory of records', e.path)
     return [e for e in entries if e.is_dir(follow_symlinks=False) and ok(e.name)]
 
 
@@ -1385,7 +1387,7 @@ class Ledger:
         return os.path.join(self.keydir(key), '%04d.log' % seq)
 
     def walk(self, tree=None):
-        """A link, or a directory named outside the layout, is never entered. Files are not read: the reader refuses one that is not regular."""
+        """OSError for a link in the place of a directory: what lies behind it would be missing without a word."""
         if tree is not None and not _match(OID_RE, tree):
             raise ValueError('%r is not a tree id' % (tree,))
         trees = [tree] if tree is not None else [e.name for e in _layout_dirs(self.base, lambda n: OID_RE.fullmatch(n) is not None)]

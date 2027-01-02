@@ -454,11 +454,21 @@ for how in 'mkdir -m 000' 'ln -s nowhere'; do
   $how "$F"; hidden "$T/pass"; rm -rf "$F"
   { [ "$RC" = 1 ] && word error && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "merge beside other checks that cannot be looked at ($how): error, and the target stays" || { no "merge beside hidden checks, $how (rc=$RC)"; shown; }
   have=$(recs_of "$T/LH"); $how "$F"; run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/hidden.c" --sandbox none --commit "$M" --remote "$hb"; rm -rf "$F"
-  { [ "$RC" = 1 ] && word error && grep -qF 'the records of the ledger cannot be looked at: ' "$T/e" && grep -qF "$F" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && [ -z "$(rrefs "$hb")" ] && [ "$(subjects)" = 0 ]; } \
+  { [ "$RC" = 1 ] && word error && grep -qF 'the records of the ledger cannot be looked at: ' "$T/e" && grep -qF "$F" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && ! rrefs "$hb" | grep -q refs/check-record/ && [ "$(subjects)" = 0 ]; } \
     && ok "run --remote beside them ($how): error, and the place; nothing recorded or pushed" || { no "run --remote beside hidden checks, $how (rc=$RC)"; shown; }
   hidden "$T/pass" "$how '$F'"; rm -rf "$F"
   { [ "$RC" = 1 ] && word refused && grep -qF "$F" "$T/e" && [ "$(g rev-parse tgth)" = "$S1" ]; } && ok "the same before the landing ($how): refused, and the target stays" || { no "hidden checks before the landing, $how (rc=$RC)"; shown; }
 done
+# a push would leave the records behind a link out, and show a pass where there is a fail
+run_h() { run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$1" --sandbox none --commit "$M" --remote "$hb"; }
+for d in "$F" "${F%/*}"; do
+  if [ "$d" = "$F" ]; then ln -s "$T/hidden.d" "$d"; else rm "$F"; mv "$T/hidden.d" "$F"; mv "$d" "$T/hidden.base"; ln -s "$T/hidden.base" "$d"; fi
+  have=$(recs_of "$T/LH"); run_h "$T/hidden.c"
+  { [ "$RC" = 1 ] && word error && grep -qF "a link in the place of a directory of records: '$d'" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && ! rrefs "$hb" | grep -q refs/check-record/; } \
+    && ok "run --remote beside a fail behind a link (${d##*/}): error, and the place; nothing recorded or pushed" || { no "run --remote beside a linked fail, ${d##*/} (rc=$RC)"; shown; }
+done
+rm "$d"; mv "$T/hidden.base" "$d"; run_h "$T/hidden.c"
+{ [ "$RC" = 0 ] && [ "$(git -C "$hb" ls-tree -r --name-only "refs/check-record/1/$(g rev-parse "$M^{tree}")" | grep -c '[.]\(fail\|pass\)[.]json$')" = 3 ]; } && ok "with the directories in their places the fail is pushed with the passes" || { no "the push with the directories in their places (rc=$RC)"; shown; }
 
 # a commit whose message was changed after its gate has the pass of the old one, but CI looks for its own
 reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)
