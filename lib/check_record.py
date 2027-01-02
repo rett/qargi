@@ -1496,6 +1496,15 @@ def _unlisted(e):
                            'the directory readable. Only what was never a part of the ledger can be moved away' % e.strerror, e.filename)
 
 
+def _file_or_link(path):
+    """True as well when that cannot be told."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return True
+    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
+
+
 def _read_record_file(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
@@ -1594,6 +1603,12 @@ class Ledger:
             try:
                 rec = read_record(_read_record_file(path))
             except (OSError, ValueError) as e:
+                if not _file_or_link(path):
+                    raise LedgerError('the record %s cannot be read, because it is no file (a directory, a pipe or the like), and nothing is written in the ledger until it '
+                                      'is gone. Move it out of %s and keep it, and then, before the next run, ask `python3 tests/conformance/check-record/'
+                                      'verify-record.py audit` in a checkout of qargi for that ledger. Only when it says `audit intact` is no record missing. '
+                                      'Otherwise put back what was moved and go on as with a damaged record: it can be a fail%s'
+                                      % (ascii(path)[1:-1], ascii(self.root)[1:-1], WAY_ON))
                 raise LedgerError('the record %s cannot be read (%s), and nothing is written in the ledger until this is cleared. Make the file readable, or bring '
                                   'back the exact file: from a backup, from another machine, or from refs/check-record/2/%s of the remote if it was pushed. '
                                   'Never delete it: it can be a fail. Only if there is no copy anywhere: put the whole directory %s aside, never delete it, and '
@@ -1970,7 +1985,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
     if mirror.records and first is None:
         reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
                        'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
-                       'with the all-zero id or an entry with an unusual mode')
+                       'with the all-zero id, an entry with an unusual mode or one name twice')
     late = late_check(mirror, first)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late, checks=checks)
     for principal, res in sorted(results.items()):

@@ -1305,7 +1305,8 @@ class LedgerChain(unittest.TestCase):
         for make, remove in ((os.mkfifo, os.unlink), (os.mkdir, os.rmdir)):
             with self.subTest(make.__name__):
                 make(os.path.join(elsewhere, '0005.fail.json'))
-                with self.assertRaisesRegex(C.LedgerError, '0005.fail.json cannot be read'):
+                with self.assertRaisesRegex(C.LedgerError, '0005.fail.json cannot be read, because it is no file .*Move it out of .* and keep it.*'
+                                            'Only when it says `audit intact` .*Otherwise put back what was moved'):
                     self.w.run('pending', private=other)
                 remove(os.path.join(elsewhere, '0005.fail.json'))
         if os.geteuid() != 0:

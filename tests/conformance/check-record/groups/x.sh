@@ -211,6 +211,7 @@ fx_X14() {  # a value of --remote has at most 4096 characters (spec 6.1, step 3)
   gate merge --into dev --from feat --checks "$CHECKS" --remote "$long" -- false '{expect-commit}' '{expect-base}'
   x_usage "merge with a --remote of 4097 characters"
   x_nochange "merge with a --remote of 4097 characters"
+  # git adds the names of its files to the path, and the system takes no path above 4095 bytes
   gate run --commit "$S1" --checks "$CHECKS" --remote "${long:97}"
   expect_status 0 pass
 }

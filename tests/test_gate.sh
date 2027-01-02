@@ -964,6 +964,19 @@ grep -qE "Make the file readable, or bring back the exact file: .*Never delete i
   && grep -qx '### When a record is damaged' "$ROOT/docs/flow/gate.md" && ok "the message gives the way out in its order, with what a new ledger costs" || { no "the way out in the message"; shown; }
 mv "$T/LU2/check-record-2" "$T/LU2-old"; run rgate "$T/LU2" --checks "$T/other"
 { [ "$RC" = 0 ] && word pass && [ -e "$T/LU2-old${bad#"$l/check-record-2"}" ]; } && ok "with the whole directory put aside, the next run starts a new ledger" || { no "a run after the ledger was put aside (rc=$RC)"; shown; }
+audit() { python3 "$ROOT/tests/conformance/check-record/verify-record.py" audit "$1" > "$T/o" 2> "$T/e"; }
+for at in "$(dirname "$bad")/0002.fail.json" "$(recs_of "$l" | grep pass.json)"; do
+  cp -a "$l" "$T/LU3"; d=$T/LU3${at#"$l"}; rm "$T/LU3${bad#"$l"}"; rm -f "$d"; mkdir -p "$d"
+  run rgate "$T/LU3" --checks "$T/other"
+  { [ "$RC" = 1 ] && word invalid && grep -qF "$d cannot be read, because it is no file" "$T/e" && grep -qF "Move it out of $T/LU3 and keep it" "$T/e"; } && ok "a directory under the name of a record: the message says to move it and to ask the audit" || { no "a directory under a record's name (rc=$RC)"; shown; }
+  mv "$d" "$T/moved"; run audit "$T/LU3"; arc=$RC
+  if [ "$at" = "$(recs_of "$l" | grep pass.json)" ]; then
+    [ "$arc" != 0 ] && ! grep -q 'audit intact' "$T/o" && ok "and the audit shows that a record is missing where it stood" || { no "audit where a record is missing (rc=$arc)"; shown; }
+  else
+    { [ "$arc" = 0 ] && grep -q 'audit intact' "$T/o"; } && run rgate "$T/LU3" --checks "$T/other" && [ "$RC" = 0 ] && word pass && ok "and where none is missing the audit is intact and the next run writes" || { no "after the move (audit rc=$arc, run rc=$RC)"; shown; }
+  fi
+  rm -rf "$T/LU3" "$T/moved"
+done
 rm "$bad"; printf 'a echo cut > "%s"\n' "$bad" > "$T/cutter"
 run rgate "$l" --checks "$T/cutter"
 { [ "$RC" = 1 ] && word invalid; } && ok "a record that a step damages: the run ends without a pass" || { no "a step that writes into the ledger (rc=$RC)"; shown; }

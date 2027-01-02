@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The reference verifier of check-record/2. It is written from the two texts alone, the statement document and the ledger document
-(statement.md and ledger-and-ci.md in docs/reference/check-record/), and imports nothing of qargi: the standard library, plus git and ssh-keygen.
+"""The reference verifier of check-record/2. It follows the two documents of the specification, the statement document and the ledger
+document (statement.md and ledger-and-ci.md in docs/reference/check-record/), and imports nothing of qargi: the standard library, plus git and ssh-keygen.
 
 Usage:
   verify-record.py key   [KEYDIR] [--ledger L --tree T --base B|root --digest D --env E] (--trust DIR | --repo R [--trust-rev REV])
