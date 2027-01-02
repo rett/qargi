@@ -1793,8 +1793,8 @@ class CiAcceptance(unittest.TestCase):
                 self.w.push(self.tree, dict(good, **dict(away, **{rec: (mode, away[rec])})))
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass', says=['no ordinary file: ', rec])
 
-    def raw_tree(self, files):
-        """Written as it is, since the index refuses the all-zero id. A path that ends in / names a tree."""
+    def raw_tree(self, files, modes={}):
+        """Written as it is, since the index refuses the all-zero id. A path that ends in / names a tree. MODES: what to write for a mode."""
         here, below = {}, {}
         for path, oid in files.items():
             head, _, rest = path.partition('/')
@@ -1804,9 +1804,34 @@ class CiAcceptance(unittest.TestCase):
                 below.setdefault(head, {})[rest] = oid
             else:
                 here[head] = (b'100644', oid)
-        here.update({name: (b'40000', self.raw_tree(sub)) for name, sub in below.items()})
-        data = b''.join(m + b' ' + n.encode() + b'\0' + bytes.fromhex(o) for n, (m, o) in sorted(here.items(), key=lambda e: e[0] + '/' * (e[1][0] == b'40000')))
+        here.update({name: (b'40000', self.raw_tree(sub, modes)) for name, sub in below.items()})
+        data = b''.join(modes.get(m, m) + b' ' + n.encode() + b'\0' + bytes.fromhex(o) for n, (m, o) in sorted(here.items(), key=lambda e: e[0] + '/' * (e[1][0] == b'40000')))
         return git(self.w.repo, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally', data=data)
+
+    def test_a_mode_that_git_does_not_write_rejects(self):
+        """git shows such an entry with another mode, or passes over what is below it."""
+        key, _ = self.w.run('pass')
+        put = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
+        other = {p.replace(self.w.b0, 'b' * 40): oid for p, oid in put.items()}
+
+        def ref(version, *trees):
+            tip = None
+            for tree in trees:
+                tip = git(self.w.repo, 'commit-tree', tree, '-m', 'raw', *(['-p', tip] if tip else []))
+            git(self.w.repo, 'update-ref', 'refs/check-record/%d/%s' % (version, self.tree), tip)
+        good, plain = self.raw_tree(put), self.raw_tree(other)
+        for was, mode, fine in ((b'100644', b'100755', True), (b'40000', b'040000', True), (b'100644', b'100664', False), (b'100644', b'100600', False),
+                                (b'100644', b'0100644', False), (b'40000', b'40755', False), (b'40000', b'40700', False)):
+            with self.subTest(mode=mode, ref=2):
+                ref(1, plain)
+                for trees in ((self.raw_tree(put, {was: mode}), good), (good, self.raw_tree(put, {was: mode}), good), (good, self.raw_tree(put, {was: mode}))):
+                    ref(2, *trees)
+                    self.w.ci_both(self.w.s1, key.digest, accepted=fine, says=[] if fine else ['item 8'])
+            with self.subTest(mode=mode, ref=1):
+                ref(2, good)
+                for trees in ((self.raw_tree(other, {was: mode}), plain), (plain, self.raw_tree(other, {was: mode}))):
+                    ref(1, *trees)
+                    self.w.ci_both(self.w.s1, key.digest, accepted=fine, verdict='pass', says=[] if fine else ['item 12', 'with the mode ' + mode.decode()])
 
     def test_an_entry_with_the_all_zero_id_rejects(self):
         """A decision, not a repository that cannot be read."""

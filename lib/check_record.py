@@ -19,6 +19,8 @@ MAX_CHECKS = 65536
 MAX_STATEMENT = MS.MAX_STATEMENT
 MAX_RECORD = 1398616  # the whole file, with a statement of MAX_STATEMENT bytes
 MAX_INT = 9007199254740991
+DIR_MODES = (b'40000', b'040000')
+TREE_MODES = DIR_MODES + (b'100644', b'100755', b'120000', b'160000')
 MAX_LOCK_WAIT = 60
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
 TRUST_NEEDS = {'allowed_signers': 'signer', 'sandbox_profiles': 'profile other than none', 'envs': 'env'}
@@ -1950,7 +1952,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
     if mirror.records and first is None:
         reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
                        'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
-                       'with the all-zero id')
+                       'with the all-zero id or an entry with an unusual mode')
     late = late_check(mirror, first)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late, checks=checks)
     for principal, res in sorted(results.items()):
@@ -2095,6 +2097,29 @@ class GitRepo:
                         items.append((mode, typ, o, at + path))
             return items
 
+    def odd_mode(self, trees):
+        """-> the first entry, `NAME in the tree OID with the mode MODE`, in or below TREES whose mode no git writes, or None. Read from the stored trees,
+        since git shows such a mode as another one. A project's own trees can hold them; a record ref has no honest one."""
+        seen, todo = set(), set(trees)
+        while todo:
+            seen |= todo
+            below = set()
+            for oid, data in sorted(self._blobs(todo, 'tree').items()):
+                i, size = 0, len(oid) // 2
+                while i < len(data):
+                    end = data.find(b'\0', i)
+                    mode, _, name = data[i:end].partition(b' ')
+                    i = end + 1 + size
+                    if end < 0 or i > len(data):
+                        raise UsageError('the tree %s is malformed' % oid)
+                    if mode not in TREE_MODES:
+                        return '%s in the tree %s with the mode %s' % (ascii(name.decode('utf-8', 'surrogateescape')), oid, ascii(mode.decode('latin-1'))[1:-1])
+                    sub = data[i - size:i].hex()
+                    if mode in DIR_MODES and sub.strip('0'):
+                        below.add(sub)
+            todo = below - seen
+        return None
+
     def _blobs(self, oids, kind='blob'):
         oids = sorted(set(oids))
         if not oids:
@@ -2173,6 +2198,9 @@ class GitRepo:
                 if ln.startswith('parent ') and ln[7:] not in commits:
                     raise HistoryCut('the history of %s is incomplete (a shallow fetch): %s names a parent that is not in it' % (tip, c))
             trees.setdefault(head[0][5:], c)
+        odd = self.odd_mode(trees)
+        if odd:
+            raise UsageError('the history of %s has the entry %s' % (tip, odd))
         out = []
         for t, c in sorted(trees.items()):
             for _, _, _, path in self._ls_tree(t):
@@ -2186,7 +2214,10 @@ class GitRepo:
         return [c for c in self.record_history(rev) if len(self.subject(c)[2]) > 1]
 
     def first_root(self, rev):
-        trees = [self._record_tree(c) for c in self.record_history(rev)]
+        commits = self.record_history(rev)
+        if self.odd_mode(self.subject(c)[1] for c in commits):
+            return None
+        trees = [self._record_tree(c) for c in commits]
         if any(typ == 'tree' for items in trees for _, typ, _, _ in items):  # what such a commit added cannot be known
             return None
         history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items

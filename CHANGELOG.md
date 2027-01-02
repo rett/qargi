@@ -9,7 +9,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Upgrade notes
 - **Action for everyone who uses `qargi gate`:** its test records have a new form, `check-record/2`, and this version does not read the old one (`docs/flow/gate.md`, Records of version 1). A trust set of version 1 makes the gate stop (exit 2). Change each branch that your CI guards in this order:
   1. With the qargi you have now, gate and land the removal of `.check-record`.
-  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`. If these files are in the guarded branch, change them in the commit of step 1, because no commit between 1 and 3 is accepted.
+  2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`, and takes only full object ids for `--target` and `--commit`. If these files are in the guarded branch, change them in the commit of step 1, because no commit between 1 and 3 is accepted.
   3. Land a commit that adds `.check-record` again, with the line `qargi gate key` prints now. The owner signs that commit; it cannot be gated.
 - **Action for open branches, after that:** rebase those that began before step 3: `qargi gate run` stops on a commit whose parent has the old trust set or none.
 - **Action for content with an old `qargi gate` record:** such content, also a pass, is refused on the same base and env. Change the content or the base.
