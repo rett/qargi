@@ -792,7 +792,7 @@ class Gate:
         why = None
         if self.remote is not None:
             try:
-                self.ledger.walk(key.tree)  # before any record: a final fail that the push then refuses is never pushed by a later call
+                self.ledger.walk(key.tree)  # before any record: a final fail that the push then refuses is not pushed by the same call made again
                 if res.verdict == 'none' and self.guard is None:
                     why = self._other_commit()
             except OSError as e:
