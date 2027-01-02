@@ -773,6 +773,25 @@ class TrustSet(unittest.TestCase):
             only_a.require_signer(self.w.signer[B])  # S08
         self.assertTrue(issubclass(C.TrustError, C.UsageError))
 
+    def test_size(self):
+        """From a directory and from a commit alike."""
+        f = self.w.trust_files
+        for name in C.TRUST_FILES:
+            for over in (0, 1):
+                pad = b'#' + b'x' * (1048576 + over - len(f[name]) - 2) + b'\n'
+                files = dict(f, **{name: f[name] + pad})
+                with self.subTest(name, size=len(files[name])):
+                    d = os.path.join(self.w.tmp, '%s-%d' % (name, over))
+                    for n, data in files.items():
+                        write(os.path.join(d, n), data)
+                    rev = self.w.commit({'.check-record/' + n: data for n, data in files.items()}, [], name)
+                    for read in (lambda: C.Trust.from_dir(d), lambda: self.w.git.trust(rev)):
+                        if over:
+                            with self.assertRaisesRegex(C.TrustError, name + ' is larger than 1048576 bytes'):
+                                read()
+                        else:
+                            read().close()
+
     def test_invalid(self):
         f = self.w.trust_files
         line_a = self.w.signer[A].signers_line()

@@ -938,6 +938,8 @@ class Trust:
         for name in TRUST_FILES:
             if files.get(name) is None:
                 raise TrustError('the trust set has no .check-record/%s' % name)
+            if len(files[name]) > MS.MAX_FILE:
+                raise TrustError('.check-record/%s is larger than %d bytes' % (name, MS.MAX_FILE))
         self.signer_lines, self.signers, keys = [], {}, set()
         for line in _trust_lines('allowed_signers', files['allowed_signers']):
             m = SIGNER_LINE_RE.fullmatch(line)
@@ -988,8 +990,6 @@ class Trust:
                     files[name] = f.read(MS.MAX_FILE + 1)
             except OSError as e:
                 raise TrustError('cannot read %s: %s' % (p, e.strerror))
-            if len(files[name]) > MS.MAX_FILE:
-                raise TrustError('%s is larger than %d bytes' % (p, MS.MAX_FILE))
         return cls(files)
 
     def require_env(self, env):
