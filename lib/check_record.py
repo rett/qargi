@@ -1109,6 +1109,15 @@ def _open_lock(path):
         return None
 
 
+def dead_link(top, path):
+    """-> the first link to nothing on the way from the directory TOP down to PATH, both included, or None."""
+    for part in ('',) + tuple(os.path.relpath(path, top).split(os.sep)):
+        top = os.path.join(top, part) if part else top
+        if os.path.islink(top) and not os.path.exists(top):
+            return top
+    return None
+
+
 def try_key_lock(keydir):
     """-> a descriptor that holds the lock until os.close or the end of the process, or None when it is held. LedgerError after LOCK_REOPENS tries."""
     path = os.path.join(keydir, 'lock')

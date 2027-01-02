@@ -772,8 +772,12 @@ class Gate:
         # step 4: the key directory and the per-key lock
         try:
             self.lock = CR.try_key_lock(self.keydir)
-        except OSError as e:
-            raise Stop('error', key, 'cannot make the key directory or its lock: %s' % (e.strerror or e))
+        except (OSError, CR.LedgerError) as e:
+            link = CR.dead_link(self.ledger.root, self.keydir)
+            if link:
+                raise Stop('error', key, 'the ledger cannot be used: %s is a link to nothing. Nothing is run, recorded or pushed. Put the directory itself, '
+                                         'with what it holds, in the place of the link' % link)
+            raise Stop('error', key, 'cannot make the key directory or its lock: %s' % e)
         if self.lock is None:
             raise Stop('busy', key, 'another run holds the lock of this key')
         # step 5: the record ref, fetched before the verdict; its records are known to every record of this run (spec 9.4)

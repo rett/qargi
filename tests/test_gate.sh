@@ -472,6 +472,23 @@ done
 rm "$d"; mv "$T/hidden.base" "$d"; run_h "$T/hidden.c"
 { [ "$RC" = 0 ] && [ "$(git -C "$hb" ls-tree -r --name-only "refs/check-record/2/$(g rev-parse "$M^{tree}")" | grep -c '[.]\(fail\|pass\)[.]json$')" = 3 ]; } && ok "with the directories in their places the fail is pushed with the passes" || { no "the push with the directories in their places (rc=$RC)"; shown; }
 
+# a link to nothing on the way to the key directory itself: only directories below $T/LH are moved, and each goes back
+run_h "$T/hidden.c"; keyd=$(sed -n 's,^check-record/2 pass tree=\([0-9a-f]*\) base=\([0-9a-f]*\) digest=\([0-9a-f]*\) env=none$,\1/\2/\3/none,p' <<<"$LAST")
+if [ -n "$keyd" ] && [ -d "$T/LH/check-record-2/$keyd" ]; then
+  before=$(rrefs "$hb")
+  for at in "" "${keyd%/*/*/*}" "${keyd%/*/*}" "${keyd%/*}" "$keyd"; do
+    d=$T/LH/check-record-2${at:+/$at}; mv "$d" "$T/LH.away"; ln -s nowhere "$d"
+    for rem in "$hb" ''; do
+      run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/hidden.c" --sandbox none --commit "$M" ${rem:+--remote "$rem"}
+      { [ "$RC" = 1 ] && word error && grep -qF "the ledger cannot be used: $d is a link to nothing. " "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(rrefs "$hb")" = "$before" ]; } \
+        && ok "run ${rem:+--remote }with a link to nothing in the place of check-record-2${at:+/$at}: error, and the place" || { no "a dead link at check-record-2${at:+/$at} (rc=$RC)"; shown; }
+    done
+    unlink "$d"; mv "$T/LH.away" "$d"
+  done
+else
+  no "the key directory of a pass (rc=$RC)"; shown
+fi
+
 # a commit whose message was changed after its gate has the pass of the old one, but CI looks for its own
 reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)
 gate run --repo "$R" --ledger "$T/LW9" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" > "$T/o" 2> "$T/e"
