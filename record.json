@@ -1,0 +1,22 @@
+{
+ "purpose": "The records of the gate are in-toto statements in signed envelopes",
+ "started": "2027-01-02T06:33:25Z",
+ "goal": "The records of the gate are in-toto statements in signed envelopes",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2027-01-02T06:33:25Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2027-01-02T06:33:25Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2027-01-02T06:33:25Z",
+ "feature": "in-toto-records",
+ "project": "qargi"
+}
