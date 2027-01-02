@@ -45,7 +45,8 @@ the secret-scan allowlists and the check-record trust set, the instance and agen
 copies one by hand. It lists too, each by its path, a log of the gate's ledger that no record names (`NNNN.log` of a run that is still going or
 was killed, or of an aborted or interrupted run: only the record `NNNN+1` of its run could name it): an export leaves it out and names it, so one
 stray log never takes the honest ledger around it out of a bundle. An export is not refused while something would be lost; it says so in one
-line on standard error. The one exception is `finish`: a merge may land at origin while its record is under way, so the export is refused (`finish-request-waits`).
+line on standard error. There are two exceptions. `finish`: a merge may land at origin while its record is under way, so the export is refused
+(`finish-request-waits`). And `ledger`, when a record of `qargi gate` could stay behind unseen, as [below](#taking-it-in).
 
 ## The bundle
 
