@@ -2,6 +2,10 @@
 # qargi lead grant | status | revoke, and the lead's context: usage, compact-check and the stage lines. Offline (fake curl, git, ant with state; fixture
 # transcripts).
 set -u
+PARTS="grant context"   # context: usage, compact-check and the stage lines
+PART=${1:-all}
+[[ $# -le 1 && $PART =~ ^[a-z]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_lead.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 # shellcheck source=hermetic.sh
@@ -65,6 +69,7 @@ WORDS="yes, the cloud lead may push agent branches"
 printf '%s' "$TOK" > "$T/tokfile"; printf 'y\n%s\n' "$WORDS" > "$T/yes"; : > "$T/out"
 export QARGI_TTY_IN=$T/yes QARGI_TTY_OUT=$T/out
 
+if part grant; then
 # status before anything
 out=$($DA lead status alpha 2>&1)
 echo "$out" | grep -qF "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
@@ -217,6 +222,9 @@ else [ $rc = 0 ] && grep -qxF "  words     the audit log $S2/audit.log could not
   && ok "an audit log that cannot be read is named as such, never as a matching or missing line" || no "unreadable log: rc=$rc $out"; fi
 chmod 600 "$S2/audit.log"
 
+fi   # part grant
+
+if part context; then
 # --- the lead's context: usage, compact-check, the stage lines, the markers the verbs keep
 RB=$T/beta; S=$QARGI_STATE; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 git init -q -b master "$RB"; echo 0.1.0 > "$RB/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$RB/CHANGELOG.md"
@@ -275,4 +283,5 @@ B release verify 0.2.0 --project beta >/dev/null 2>&1
 tk=$(B release finish 0.2.0 --project beta | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p')
 out=$(B release finish 0.2.0 --project beta --plan "$tk" --approved go 2>&1)
 grep -qxF "lead: 50%, 100k tokens of context; compact is safe now: compact the session" <<<"$out" && ok "release finish prints the stage line" || no "release line: $out"
+fi   # part context
 exit $fail
