@@ -18,7 +18,7 @@ SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 6
 PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
 # what CONTRIBUTING.md (Tests) says always keeps a part in the fast tier: the area, and the command of a step that tests it
-FAST_AREAS = {"approvals": r"tests/test_approvals", "finishing": r"tests/test_finish_", "gates": r"tests/test_gates?[._]", "the guard": r"tests/test_guard",
+FAST_AREAS = {"approvals": r"tests/test_approvals", "finishing": r"tests/test_finish_", "gates": r"tests/test_gate(?:s?\.|_refs)", "the guard": r"tests/test_guard",
               "signing": r"tests/test_(?:sign_check|owner_sign|marshal_sign)", "the sandbox": r"tests/test_(?:member|gate)_sandbox", "the secret scan": r"tests/test_secret_scan"}
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
