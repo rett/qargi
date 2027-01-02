@@ -120,7 +120,7 @@ any kind. `not_copied` repeats this list in every manifest.
 | the runs and their registry | finished or verified first (`move-check`) |
 
 What `left_out` names is not in the bundle either. For the [sign-off](git-flow.md#the-sign-off-of-a-feature) of a feature that is the record of an open review and each
-report kept beside the history, with its commit and its verdict: a sign-off counts on the seat that made it, so the new seat reviews the head again.
+report kept beside the history, with its commit and its verdict, and the text of each review, by its file name: a sign-off counts on the seat that made it, so the new seat reviews the head again.
 
 ## Taking it in
 

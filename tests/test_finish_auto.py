@@ -560,6 +560,16 @@ class Asks(Base):
             self.assertEqual([x["answer"] for x in S.asks_judge(self.repo, S.base_of(self.repo, h), h, text)[0]], ["same"])
         self.assertEqual(S.sections("## Check definitions\n\n## revise x\n"), ({}, [], False))
 
+    def test_a_numbered_or_reversed_part_below_a_wrong_title_hides_no_looser(self):
+        for title in ("## 2. What qargi asks", "# What qargi asks:", "**What qargi asks**"):
+            for part in ("## 1. same `a`", "## 2) same a", "## `a`: same", "## `a`: looser", "## same `a`"):
+                with self.subTest(title=title, part=part):
+                    text = "%s\n\n%s\nno less\n\n## looser `x`\nless\n" % (title, part)
+                    self.assertEqual(S.sections(text, S.ASKS_SECTION, S.SAME, S.LOOSER), ({"x": ["looser", [], ""]}, [], False))
+            with self.subTest(title=title, part="numbered looser"):
+                self.assertEqual(S.sections("%s\n\n## 1. looser `x`\nless\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[0], {"x": ["looser", [], ""]})
+                self.assertTrue(S.sections("%s\n\n## 1. looser\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[2])
+
     def test_a_shallow_cut_hides_no_review(self):
         one, two = self.judged()
         self.git("checkout", "-q", "-f", "-B", "feature/r", two)

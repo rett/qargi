@@ -17,6 +17,9 @@ SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 6
 PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
+# what CONTRIBUTING.md (Tests) says always keeps a part in the fast tier: the area, and the command of a step that tests it
+FAST_AREAS = {"approvals": r"tests/test_approvals", "finishing": r"tests/test_finish_", "gates": r"tests/test_gates?[._]", "the guard": r"tests/test_guard",
+              "signing": r"tests/test_(?:sign_check|owner_sign|marshal_sign)", "the sandbox": r"tests/test_(?:member|gate)_sandbox", "the secret scan": r"tests/test_secret_scan"}
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
 
@@ -804,7 +807,21 @@ class NeedYaml(unittest.TestCase):
         self.assertIn("python3-yaml", text(ACTIONS[1]))
 
 
+def fast_gaps(steps):
+    """The areas of FAST_AREAS that no step of tier fast covers; steps are (tier, command)."""
+    return [area for area, rx in FAST_AREAS.items() if not any(tier == "fast" and re.search(rx, cmd) for tier, cmd in steps)]
+
+
 class Manifest(unittest.TestCase):
+    def test_every_area_that_decides_keeps_a_step_in_the_fast_tier(self):
+        rows = [row.split("|") for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines() if row.count("|") >= 4 and not row.startswith("#")]
+        steps = [(r[0].strip(), r[4].strip()) for r in rows]
+        self.assertEqual(fast_gaps(steps), [], "no step of tier fast is left for these areas: tests/suite.txt")
+        for area, rx in FAST_AREAS.items():
+            with self.subTest(area=area):
+                self.assertTrue(any(re.search(rx, cmd) for _, cmd in steps), "%s matches no step at all" % area)
+                self.assertEqual(fast_gaps([("full" if re.search(rx, cmd) else tier, cmd) for tier, cmd in steps]), [area])
+
     def test_provider_steps_collect_each_test_id_exactly_once(self):
         import test_provider
 
