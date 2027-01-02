@@ -738,6 +738,13 @@ def ledger_hidden(state):
             continue
         if d == dirs[0]:
             dirs += [os.path.join(d, n) for n in names if n.startswith("check-record-")]
+    errors = []
+    for _ in os.walk(os.path.join(dirs[0], "check-record-1"), onerror=errors.append):
+        if errors:
+            break
+    errors = [e for e in errors if not isinstance(e, (FileNotFoundError, NotADirectoryError))]
+    if errors:
+        return "state/" + clean(os.path.relpath(errors[0].filename, state)), "cannot be listed (%s)" % (errors[0].strerror or errors[0])
     return None
 
 
@@ -3014,6 +3021,10 @@ def move_check(a):
     left = [{"what": w, "why": y} for w, y in not_carried(a.conf, a.state, a.project)]
     if not (ledger and os.path.abspath(ledger) != os.path.join(os.path.abspath(a.state), "check-records")):
         left += [{"what": w, "why": y} for w, y in ledger_strays(a.state)]
+        hidden = ledger_hidden(a.state)
+        if hidden:
+            lost.append({"kind": "ledger", "what": "%s %s, and an export stops there" % hidden,
+                         "next": "make it readable, or bring back the directory itself, with what it holds"})
     return {"project": a.project, "ok": not lost, "lost": lost, "left_out": left}
 
 
