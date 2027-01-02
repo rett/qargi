@@ -769,7 +769,7 @@ sys.exit(G.main(sys.argv[3:]))' "$ROOT/lib" "$3" merge --repo "$R" --ledger "$1"
   g update-ref -d "refs/check-record/2/$MT"
   g update-ref refs/heads/tgto "$S1"; bo=$T/remo4.git; mkbare "$bo" || no "cannot make $bo"; git -C "$bo" update-ref refs/check-record/2 "$B0"
   run mlate "$T/LMO7" "$bo" true
-  { [ "$RC" = 1 ] && word refused && grep -q 'not pushed' "$T/e"; } && ok "merge --remote where a ref named refs/check-record/2 takes the place of the record refs: refused" || { no "a ref in the way (rc=$RC)"; shown; }; unmoved "a ref in the way"
+  { [ "$RC" = 1 ] && word refused && grep -q 'were not pushed to .* CI looks for them there' "$T/e"; } && ok "merge --remote where a ref named refs/check-record/2 takes the place of the record refs: refused" || { no "a ref in the way (rc=$RC)"; shown; }; unmoved "a ref in the way"
   g update-ref refs/heads/tgto "$S1"; bo=$T/remo5.git; mkbare "$bo" || no "cannot make $bo"
   run mlate "$T/LMO9" "$bo" "printf '#!/bin/sh\nrm -r \"%s/refs\"\n' '$bo' > '$bo/hooks/post-receive'; chmod 755 '$bo/hooks/post-receive'"
   { [ "$RC" = 1 ] && word refused && grep -q 'cannot fetch' "$T/e"; } && ok "merge --remote where the fetch after the push fails: refused" || { no "a failing second fetch (rc=$RC)"; shown; }; unmoved "a failing second fetch"

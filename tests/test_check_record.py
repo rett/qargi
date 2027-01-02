@@ -385,7 +385,7 @@ class Vectors(unittest.TestCase):
                     b'{"a":"\\u0041"}', b'[1e2]'):
             with self.subTest(bad=bad):
                 self.assertFalse(C.is_canonical(bad))
-        for bad in (b'{"a":1.5}', b'{"a":NaN}', b'{"a":1,"a":2}', '{"a":"é"}'.encode()):
+        for bad in (b'{"a":1.5}', b'{"a":-1}', b'{"a":NaN}', b'{"a":1,"a":2}', '{"a":"é"}'.encode()):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 C.strict_load(bad)
 
