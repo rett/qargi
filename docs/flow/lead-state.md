@@ -33,7 +33,7 @@ member `lead move-check`, which only reads.
 | `ref` | any other ref (a record ref, say) the remote does not hold at that commit; a bundle carries only branches and pending release refs |
 | `remote` | a remote-tracking ref the remote has moved since the last fetch, or a remote that cannot be asked (the remote is asked with `git ls-remote`) |
 | `memory` | a directory memory tier, or the backlog file, outside `QARGI_HOME/memory` and the repository |
-| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`) |
+| `ledger` | the ledger of `qargi gate` outside the state directory (`GATE_LEDGER`), or a place in the ledger that stops the export ([Taking it in](#taking-it-in)): a directory that cannot be listed or is a link, a record that cannot go along, a missing `HEAD` |
 
 A record or request counts for the project when its name is the project's name, a hyphen and a version as `qargi release` takes it
 (`MAJOR.MINOR.PATCH`): those of a project whose name continues after a hyphen (`app-web` for `app`) are not the project's.

@@ -648,13 +648,16 @@ old_stops "a record of version 1 that is too large" "$OLD/0001.fail.json" 'canno
 old_stops "a directory with the name of a record of version 1" "$OLD/0002.pass.json" 'is not a regular file' 'mkdir "$o/0002.pass.json"'
 old_stops "a place of version 1 that no bundle takes" "$d1\\x/none/0001.fail.json" 'cannot go along (no bundle takes this name)' 'mkdir -p "${o%/*}\\x/none"; cp "$o/0001.fail.json" "${o%/*}\\x/none/"'
 
-# the same in the ledger itself, at each level: a link or a directory that cannot be listed could hide a fail
-v=$LDIR
-for at in tree base digest env; do
-  v=$LDIR; case $at in tree) v=${v%/*/*/*};; base) v=${v%/*/*};; digest) v=${v%/*};; esac
-  old_stops "the $at directory is a link" "$v" 'is a symbolic link' "mv '$v' real; ln -s \"\$PWD/real\" '$v'"
-  old_stops "a link to nothing beside the $at directory" "$v-l" 'is a symbolic link' "ln -s nowhere '$v-l'"
-  [ "$(id -u)" = 0 ] || old_stops "the $at directory cannot be listed" "$v" 'cannot be listed (Permission denied)' "chmod 000 '$v'"
+# in both ledgers, at each level: a link or a directory that cannot be listed could hide a fail
+for l in "$LDIR" "$OLD"; do
+  for at in tree base digest env; do
+    v=$l; case $at in tree) v=${v%/*/*/*};; base) v=${v%/*/*};; digest) v=${v%/*};; esac
+    w="the $at directory of ${l:14:14}"
+    old_stops "$w is a link" "$v" 'is a symbolic link' "mv '$v' real; ln -s \"\$PWD/real\" '$v'"
+    old_stops "$w is a link to nothing" "$v" 'is a symbolic link' "mv '$v' real; ln -s nowhere '$v'"
+    old_stops "a link to nothing beside $w" "$v-l" 'is a symbolic link' "ln -s nowhere '$v-l'"
+    [ "$(id -u)" = 0 ] || old_stops "$w cannot be listed" "$v" 'cannot be listed (Permission denied)' "chmod 000 '$v'"
+  done
 done
 for e in .hid lock append.lock; do old_stops "a link to nothing in the place of the env $e" "${LDIR%/*}/$e" 'is a symbolic link' "ln -s nowhere '${LDIR%/*}/$e'"; done
 old_stops "the ledger is a link" "${LDIR%/*/*/*/*}" 'is a symbolic link' 'mv check-records/check-record-2 real; ln -s ../real check-records/check-record-2'

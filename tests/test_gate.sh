@@ -463,6 +463,10 @@ for how in 'mkdir -m 000' 'ln -s nowhere'; do
 done
 # a push would leave the records behind a link out, and show a pass where there is a fail
 run_h() { run gate run --repo "$R" --ledger "$T/LH" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$1" --sandbox none --commit "$M" --remote "$hb"; }
+# shellcheck disable=SC2016  # the step's shell expands it: the gate that runs the step
+printf 'a kill -KILL $PPID\n' > "$T/hidden.k"; mkdir -m 700 "$T/killed.p"; PR=$T/killed.p run_h "$T/hidden.k"; KILLED=$(recs_of "$T/LH")
+case $KILLED in *pending*) ;; *) no "(setup) a killed run leaves its pending record (rc=$RC)"; shown;; esac
+git -C "$hb" for-each-ref --format='%(refname)' refs/check-record | while read -r ref; do git -C "$hb" update-ref -d "$ref"; done
 for d in "$F" "${F%/*}"; do
   if [ "$d" = "$F" ]; then ln -s "$T/hidden.d" "$d"; else rm "$F"; mv "$T/hidden.d" "$F"; mv "$d" "$T/hidden.base"; ln -s "$T/hidden.base" "$d"; fi
   have=$(recs_of "$T/LH")
@@ -474,9 +478,15 @@ for d in "$F" "${F%/*}"; do
   run_h "$T/hidden.c"
   { [ "$RC" = 1 ] && word error && grep -qF "a link in the place of a directory of records: '$d'" "$T/e" && ! grep -q 'internal error' "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && ! rrefs "$hb" | grep -q refs/check-record/; } \
     && ok "run --remote beside a fail behind a link (${d##*/}): error, and the place; nothing recorded or pushed" || { no "run --remote beside a linked fail, ${d##*/} (rc=$RC)"; shown; }
+  run_h "$T/hidden.k"
+  { [ "$RC" = 1 ] && word error && grep -qF "'$d'" "$T/e" && [ "$(recs_of "$T/LH")" = "$have" ] && ! rrefs "$hb" | grep -q refs/check-record/; } \
+    && ok "the same for a killed run (${d##*/}): its fail is not written before it can be pushed" || { no "a killed run beside a linked fail, ${d##*/} (rc=$RC)"; shown; }
 done
 rm "$d"; mv "$T/hidden.base" "$d"; run_h "$T/hidden.c"
 { [ "$RC" = 0 ] && [ "$(git -C "$hb" ls-tree -r --name-only "refs/check-record/2/$(g rev-parse "$M^{tree}")" | grep -c '[.]\(fail\|pass\)[.]json$')" = 3 ]; } && ok "with the directories in their places the fail is pushed with the passes" || { no "the push with the directories in their places (rc=$RC)"; shown; }
+run_h "$T/hidden.k"
+{ [ "$RC" = 1 ] && word fail && [ "$(git -C "$hb" ls-tree -r --name-only "refs/check-record/2/$(g rev-parse "$M^{tree}")" | grep -c '[.]fail[.]json$')" = 2 ]; } && ok "and so is the fail of the killed run" || { no "the fail of the killed run with the directories in their places (rc=$RC)"; shown; }
+run gate gc-subjects --repo "$R" --ledger "$T/LH"
 
 # the directory of the tree, and then the whole ledger, as a link
 printf 'a true\n# a linked tree\n' > "$T/hidden.t"; d=$T/LH/check-record-2/$(g rev-parse "$M^{tree}"); before=$(rrefs "$hb")
