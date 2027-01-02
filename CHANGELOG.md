@@ -24,6 +24,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `qargi lead state export` stops when the ledger of `qargi gate` is a link to nothing, such as a disk that is not mounted, or cannot be listed. It made a bundle without the ledger and did not say so.
+- `qargi lead state export` also stops at a link, a directory that cannot be listed or a record that cannot be read inside that ledger, and `qargi lead move-check` names the place. A fail there could stay behind without a word. Records under an `--env` whose name starts with a dot now go along.
 - `qargi gate run --remote` stops when a link stands in the place of a directory of the ledger. It pushed the other records without those behind the link, so a fail could be missing on the remote.
 - `qargi gate merge` no longer lands a commit when it cannot look into the directory of another checks file for the same merge: a fail there was passed over without a word. It now ends with `error` or `refused` and names the directory.
 - `qargi gate check` ends with a status line (`error`) when the directory of the records cannot be listed, and `qargi gate run` names the failed step also when its record cannot be written.

@@ -709,8 +709,8 @@ def ledger_strays(state):
     if os.path.islink(top) or not os.path.isdir(top):
         return out
     for d, dirs, names in os.walk(top, followlinks=False):
-        dirs[:] = sorted(n for n in dirs if not n.startswith(".") and not os.path.islink(os.path.join(d, n)))
         rel = os.path.relpath(d, top)
+        dirs[:] = sorted(n for n in dirs if (rel.count(os.sep) == 2 or not n.startswith(".")) and not os.path.islink(os.path.join(d, n)))
         if rel.count(os.sep) != 3:                          # the key directories only: TREE/BASE/DIGEST/ENV
             continue
         recs = {}
@@ -876,15 +876,13 @@ class Export:
                 if len(self.entries) > ENTRIES_MAX:
                     raise Fail("more than %d files to export: the bundle is not made" % ENTRIES_MAX)
 
-    def add_old_ledger(self, top):
-        """The files of version 1 (OLD_LEDGER_TOP). Fail for a record that cannot go along or a directory that could hide one: the new seat could not
-        know of it, and its gate would pass the key."""
+    def add_ledger(self, top, rel_top, why, skip=None, head=None):
+        """The files of one ledger directory. LedgerStop for a record (or HEAD, when given) that cannot go along and for a directory that could hide one."""
         CR = load_lib("check_record")
 
-        def stop(path, why):
-            raise LedgerStop("%s %s: qargi gate refuses a key for a record of version 1 there, and the new seat would not know of it"
-                             % (clean(OLD_LEDGER_TOP + os.path.relpath(path, top)).removesuffix("/.")[:400], why),
-                             "Do not delete a record: make it readable, or put the file itself in the place of the link. What is no record can be moved away")
+        def stop(path, what):
+            raise LedgerStop("%s %s: %s" % (clean(rel_top + os.path.relpath(path, top)).removesuffix("/.")[:400], what, why),
+                             "Do not delete a record: make it readable, or put the file or directory itself in the place of the link. What is no record can be moved away")
 
         def unlisted(e):
             if e.filename != top or not isinstance(e, (FileNotFoundError, NotADirectoryError)):
@@ -892,21 +890,25 @@ class Export:
         if os.path.islink(top):
             stop(top, "is a symbolic link")
         for d, dirs, files in os.walk(top, onerror=unlisted):
-            in_key = os.path.relpath(d, top).count(os.sep) == 3
-            dirs.sort()
+            level = 0 if d == top else os.path.relpath(d, top).count(os.sep) + 1
+            dirs[:] = sorted(n for n in dirs if not (skip and skip(os.path.join(d, n), level, True)))
             for n in dirs + sorted(files):
                 p = os.path.join(d, n)
-                record = in_key and CR.REC_NAME_RE.fullmatch(n)
-                if os.path.islink(p) and (record or not in_key):
+                if n not in dirs and skip and skip(p, level, False):
+                    continue
+                record = (level == 4 and CR.REC_NAME_RE.fullmatch(n)) or p == head
+                if os.path.islink(p) and (record or level != 4):
                     stop(p, "is a symbolic link")
                 if n in dirs:
                     if record:
                         stop(p, "is not a regular file")
+                    if os.path.islink(p):
+                        self.left_out(rel_top + os.path.relpath(p, top), "a symbolic link: never copied")
                     continue
                 if n.startswith(".") or n in LEDGER_LOCKS:
                     continue
                 entries, left = len(self.entries), len(self.left)
-                self.add("checks", OLD_LEDGER_TOP + os.path.relpath(p, top), p)
+                self.add("checks", rel_top + os.path.relpath(p, top), p)
                 if record and len(self.entries) == entries:
                     stop(p, "cannot go along (%s)" % (self.left[-1]["why"] if len(self.left) > left else "no bundle takes this name"))
                 if len(self.entries) > ENTRIES_MAX:
@@ -921,14 +923,17 @@ class Export:
         strays = dict(ledger_strays(state))
         by_path = {os.path.join(state, w[len("state/"):]): w for w in strays}
 
-        def ledger_skip(p, is_dir):            # the locks of the ledger and of a key directory and a dot file or directory are no state of it
+        def ledger_skip(p, level, is_dir):
             n = os.path.basename(p)
             if p in by_path:                   # a log no record names is no part of the ledger: it would leave a verifying ledger out whole
                 self.left_out(by_path[p], strays[by_path[p]])
                 return True
-            return n.startswith(".") or (not is_dir and n in LEDGER_LOCKS)
-        self.add_tree("checks", os.path.join(state, "check-records", "check-record-2"), "state/check-records/check-record-2", ledger_skip)
-        self.add_old_ledger(os.path.join(state, "check-records", "check-record-1"))
+            return (n.startswith(".") and not (is_dir and level == 3)) or (not is_dir and n in LEDGER_LOCKS)
+        top = os.path.join(state, "check-records")
+        self.add_ledger(os.path.join(top, "check-record-2"), LEDGER_TOP, "what qargi gate recorded there, a fail too, would be unknown on the new seat",
+                        ledger_skip, os.path.join(top, "check-record-2", "HEAD"))
+        self.add_ledger(os.path.join(top, "check-record-1"), OLD_LEDGER_TOP,
+                        "qargi gate refuses a key for a record of version 1 there, and the new seat would not know of it")
 
     def unportable(self, key, path):
         refuse("lead-state-unportable", [("verb", self.verb), ("answer", clean(key)[:200] or "(top)"), ("path", clean(path)[:200] or "?")], self.verb, self.a.project)
@@ -1489,6 +1494,10 @@ class LedgerLook(Export):
     """The ledger part of an export, for move-check."""
     def __init__(self, a):
         self.a, self.entries, self.left = a, [], []
+
+    def read_file(self, path, shown):
+        got = super().read_file(path, shown)
+        return got and (b"", got[1])
 
 
 class Import:

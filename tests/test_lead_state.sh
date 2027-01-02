@@ -621,11 +621,11 @@ run SA env QARGI_STATE="$T/s-hid" "$DA" lead state export --out "$X/hid" --proje
 fresh_seat hid; CHECK_RECORD_TRUST=$T/trust imp SX "$X/hid" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ -f "$S_/s/$hid/0001.fail.json" ] && [ ! -e "$X/hid/records/$hid/.part" ] && ok "a record of version 1 under an env whose name starts with a dot goes along" \
   || no "version 1, a dot env: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
-old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, the key directory of a record of version 1, and the export stops there
+old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, the key directory of a record of version 1, and $v, that of one of version 2, and the export stops there
   stray_seat "$T/s-stop"; mkdir -p "$T/s-stop/$OLD"; echo 'a fail of version 1' > "$T/s-stop/$OLD/0001.fail.json"
-  (cd "$T/s-stop" && o=$OLD bash -c "$4") || no "(setup) $1"
+  (cd "$T/s-stop" && o=$OLD v=$LDIR bash -c "$4") || no "(setup) $1"
   run SA env QARGI_STATE="$T/s-stop" "$DA" lead state export --out "$X/stop" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && grep -qF 'Do not delete a record: make it readable, or put the file itself in the place of the link. What is no record can be moved away' "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
+  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && grep -qF 'Do not delete a record: make it readable, or put the file or directory itself in the place of the link. What is no record can be moved away' "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
   move_stops "$T/s-stop" "state/$2 $3" 'Do not delete a record'
   chmod -R u+rwx "$T/s-stop"; rm -rf "$X/stop"
 }
@@ -641,6 +641,28 @@ old_stops "a ledger of version 1 that is a link" check-records/check-record-1 'i
 old_stops "a record of version 1 that is too large" "$OLD/0001.fail.json" 'cannot go along (larger than 67108864 bytes)' 'truncate -s 67108865 "$o/0001.fail.json"'
 old_stops "a directory with the name of a record of version 1" "$OLD/0002.pass.json" 'is not a regular file' 'mkdir "$o/0002.pass.json"'
 old_stops "a place of version 1 that no bundle takes" "$d1\\x/none/0001.fail.json" 'cannot go along (no bundle takes this name)' 'mkdir -p "${o%/*}\\x/none"; cp "$o/0001.fail.json" "${o%/*}\\x/none/"'
+
+# the same in the ledger itself, at each level: a link or a directory that cannot be listed could hide a fail
+v=$LDIR
+for at in tree base digest env; do
+  v=$LDIR; case $at in tree) v=${v%/*/*/*};; base) v=${v%/*/*};; digest) v=${v%/*};; esac
+  old_stops "the $at directory is a link" "$v" 'is a symbolic link' "mv '$v' real; ln -s \"\$PWD/real\" '$v'"
+  old_stops "a link to nothing beside the $at directory" "$v-l" 'is a symbolic link' "ln -s nowhere '$v-l'"
+  [ "$(id -u)" = 0 ] || old_stops "the $at directory cannot be listed" "$v" 'cannot be listed (Permission denied)' "chmod 000 '$v'"
+done
+old_stops "the ledger is a link" "${LDIR%/*/*/*/*}" 'is a symbolic link' 'mv check-records/check-record-2 real; ln -s ../real check-records/check-record-2'
+for f in "$LEDGER_REC" check-records/check-record-2/HEAD; do
+  old_stops "${f##*/} is a link" "$f" 'is a symbolic link' "mv '$f' real; ln -s \"\$PWD/real\" '$f'"
+  old_stops "${f##*/} is a link to nothing" "$f" 'is a symbolic link' "ln -sf nowhere '$f'"
+  [ "$(id -u)" = 0 ] || old_stops "${f##*/} cannot be read" "$f" 'cannot go along (cannot be read (Permission denied))' "chmod 000 '$f'"
+done
+old_stops "a directory with the name of a record" "$LDIR/0002.pass.json" 'is not a regular file' 'mkdir "$v/0002.pass.json"'
+stray_seat "$T/s-dot"; ln -s me@host.1:1 "$T/s-dot/check-records/check-record-2/.#HEAD"; ln -s nowhere "$T/s-dot/$LDIR/notes"
+cp -a "$T/s-dot/$LDIR" "$T/s-dot/${LDIR%/*}/.hid"; echo 'a killed run' > "$T/s-dot/${LDIR%/*}/.hid/0001.log"
+run SA env QARGI_STATE="$T/s-dot" "$DA" lead state export --out "$X/dot" --project app; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$X/dot/records/${LDIR%/*}/.hid/${LEDGER_REC##*/}" && [ ! -e "$X/dot/records/${LDIR%/*}/.hid/0001.log" ] \
+  && jq -e --arg w "$LD_REL/notes" '.left_out | map(select(.what == $w)) | length == 1' "$X/dot/manifest.json" >/dev/null \
+  && ok "export: records under an env whose name starts with a dot go along; an editor's lock link and a link that is no record stop nothing" || no "a dot env: rc=$rc $(cat "$T/e")"
 
 mkdir -p "$T/audit"
 l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
