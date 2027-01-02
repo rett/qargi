@@ -533,7 +533,7 @@ save_run() {
       # that pin even if interrupted here. On write failure restore the whole
       # previous copy, including its verified snapshot and side files.
       if [ -n "$pin" ]; then
-        reg_rewrite_locked --hit _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
+        reg_rewrite_locked --hit --text "$rr" --text "$run" _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
           save_rollback "$d" "$tmp" "$old" ||
             echo "qargi: could not undo the save in $d${old:+, previous copy in $old}" >&2
           echo "qargi: legacy report generation was not recorded, verify the live run again" >&2
@@ -563,8 +563,9 @@ save_run() {
     exit 1
   )
 }
-# saved_of RUN -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
-saved_of() { local d=$DA_STATE/runs/${1##*/}; case ${1##*/} in qargi.??????) ;; *) return 0;; esac; [ -d "$d" ] && [ ! -L "$d" ] && echo "$d"; return 0; }
+# saved_of RUN (saved_of_v VAR RUN, with no process) -> the lead's saved copy of RUN ($DA_STATE/runs/<run id>), when there is one (a directory, not a link)
+saved_of() { local _s; saved_of_v _s "$1"; [ -z "$_s" ] || echo "$_s"; }
+saved_of_v() { local -n _so=$1; local d=$DA_STATE/runs/${2##*/}; _so=''; case ${2##*/} in qargi.??????) ;; *) return 0;; esac; if [ -d "$d" ] && [ ! -L "$d" ]; then _so=$d; fi; }
 
 saved_review_steps() {
   printf -v REVIEW_STEPS 'qargi local verify --saved %q, then qargi review check %q --lead' "$1" "$2/out"
@@ -1342,13 +1343,15 @@ pub_stray_rm() {
 # gone_runs SCR -> the runs of the registry (reg_load first) directly under SCR (a real path; every run of the registry when empty) whose directory is
 # gone and that clean did not remove: a reboot emptied a tmpfs, or the directory was removed by hand
 gone_runs() {
-  local d c
-  for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
+  local d i
+  local -a cl=()
+  reg_column cl cleaned   # in this function's shell: a read that fails fails the caller's substitution, never leaves a run out
+  for i in "${!cl[@]}"; do
+    d=${LRUNS_ORDER[i]}
     [ -z "$1" ] || [ "${d%/*}" = "$1" ] || continue
     case ${d##*/} in qargi.??????) ;; *) continue;; esac
     [ ! -e "$d" ] && [ ! -L "$d" ] || continue
-    reg_row c "$d" cleaned   # in this function's shell: a read that fails fails the caller's substitution, never leaves the run out
-    [ -z "$c" ] && printf '%s\n' "$d"
+    [ -z "${cl[i]}" ] && printf '%s\n' "$d"
   done
   return 0
 }
@@ -1429,7 +1432,7 @@ owned_bases() {
   [ "${#LRUNS_ORDER[@]}" -gt 0 ] || return 0
   # the fields as reg_get gives them: a string, without the line breaks at its end
   ( set -o pipefail
-    for d in "${LRUNS_ORDER[@]}"; do printf '%s\n' "${LRUNS[$d]}"; done \
+    _reg_rows \
       | jq -r 'def text($k): .[$k] | if type == "string" then sub("\n+\\z"; "") else "" end;
           select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' ) 2>/dev/null \
     || { echo "qargi: could not read the bases of the runs in the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
@@ -2952,10 +2955,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       need_go_plan "$otok" "local clean"   # the token is always needed (need_plan ignores QARGI_NESTED)
       rm_n=0; rk_n=0
       for ent in "${orph[@]}"; do
-        e=${ent% *}; reg_load
+        e=${ent% *}; reg_load; orphan_named
         # checked again at the moment of removal: still a real directory directly under the parent, still named by no registry
         rp=$(realpath -- "$e" 2>/dev/null) || rp=''
-        named=''; for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do reg_val t "$d" tmpdir; if [ -n "$t" ] && [ "$(readlink -m -- "$t")" = "$e" ]; then named=$d; fi; done
+        named=${ORPH_NAMED[$e]:-}
         if [ -L "$e" ] || [ "$rp" != "$e" ] || [ "$(dirname -- "$rp")" != "$oroot" ] || [ -n "$named" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
         orphan_archive "$rp" "${rp##*/}" || { rk_n=$((rk_n + 1)); continue; }
         if guard_gone '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi
@@ -3439,7 +3442,7 @@ $vout}"
     close_tip "$RUN" "$AT" || fail "$AT is no branch or commit of the repository of $RUN with work after its base: nothing was closed"
     reg_mark "$RUN" closed "$(now)"; reg_mark "$RUN" closed_by "$HOW"
     if [ -n "$CT_TIP" ]; then
-      reg_rewrite --hit applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
+      reg_rewrite --hit --text "${RUN##*/}" applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
     fi
     reg_load; [ -n "$(reg_get "$RUN" closed)" ] || die "could not mark $RUN closed in $DA_STATE/local-runs.jsonl"
     audit_log "local:close" "$HOW $RUN"
@@ -3530,7 +3533,7 @@ $vout}"
         *) usage_die "list: unknown option $1";;
       esac
     done
-    runs=(); REG_BULK=1 reg_load; scr=''
+    runs=(); reg_load; scr=''
     rtc='' dd='' lfv='' rnv='' gs='' gtxt='' rtj='' rpj=''   # set by the _v functions (variables by name), read in the rows below
     # the run's coordinator label and feature, from the lead's registry (never from the run directory): the feature a labeled prepare recorded, else the one the
     # base feature/NAME names; a run prepared without a label has no actor. --actor matches the whole label or a prefix that ends at a colon; both filters are an AND.
@@ -3554,12 +3557,15 @@ $vout}"
     }
     if [ -n "$SCR" ]; then
       scr=$(scratch_of "$SCR") || die "list: no such directory $SCR"
-      for d in "$scr"/qargi.??????; do [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/refs.before" ] && [ -f "$d/ability" ] && reg_has "$d" && runs+=("$d"); done
+      for d in "$scr"/qargi.??????; do [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/refs.before" ] && [ -f "$d/ability" ] && runs+=("$d"); done
+      reg_prefetch ${runs[@]+"${runs[@]}"}
+      for d in "${!runs[@]}"; do reg_has "${runs[d]}" || unset "runs[d]"; done
     else
       for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do [ -d "$d" ] && [ -f "$d/refs.before" ] && [ -f "$d/ability" ] && runs+=("$d"); done
     fi
     gl=$(gone_runs "$scr") || fail "could not read the runs of the lead's registry"
     gone=(); [ -z "$gl" ] || mapfile -t gone < <(printf '%s\n' "$gl")
+    reg_prefetch ${runs[@]+"${runs[@]}"} ${gone[@]+"${gone[@]}"}
     # a RUNTIME column and a model note, for the runs of a project that has extra runtimes (models.extra_runtimes.local): for each run prepared since (reg_extras) the runtime
     # the lead's registry line names (and the model asked for, with whether the runtime's override is verified: never "confirmed", since no runtime reports the model that
     # answered); a run prepared before shows "-". Nothing is added while no listed run belongs to such a project, so a project without extras sees the list it always saw.
@@ -3581,7 +3587,7 @@ $vout}"
       local -n _rn=$1; local _m _t; _rn=''
       reg_extras "$2" || return 0
       reg_val _m "$2" model; [ -n "$_m" ] || return 0
-      if reg_is "$2" '.model_confirmed'; then printf -v _t '  model=%s (requested at prepare, override verified)' "$_m"; else printf -v _t '  model=%s (requested at prepare, not confirmed)' "$_m"; fi
+      if reg_confirmed "$2"; then printf -v _t '  model=%s (requested at prepare, override verified)' "$_m"; else printf -v _t '  model=%s (requested at prepare, not confirmed)' "$_m"; fi
       plain_v _t "$_t"; _rn=$_t
     }
     # whether the work of every applied run listed is merged: asked of lib/merged.py once for all of them (a process for each run took most of the time of a long list)
@@ -3593,7 +3599,7 @@ $vout}"
     for d in ${gone[@]+"${gone[@]}"}; do
       [ -n "$d" ] || continue
       [ -z "$WANT_ACTOR$WANT_FEATURE" ] || list_match "$d" || continue
-      sv=$(saved_of "$d"); mp+=("$d" "${sv:+$sv/applied}")
+      saved_of_v sv "$d"; mp+=("$d" "${sv:+$sv/applied}")
     done
     merged_prefetch ${mp[@]+"${mp[@]}"}
     # STATE: what each run's dispatch.json and its runner's process say (lib/local_list.py), asked once for all the runs listed; nothing is signalled. A run it says
@@ -3610,6 +3616,14 @@ $vout}"
     }
     [ -n "$JSON" ] || printf '%-10s %-18s %-10s %-6s %-8s %-9s %s%s\n' ROLE SLUG AGE APPLIED MERGED STATE "${showrt:+RUNTIME      }" RUN
     nowe=$(date +%s)
+    # the times prepare writes, asked of one date for all rows; any other text, and all of them when that date fails, is asked by itself
+    declare -A EPOCH=()
+    ts=(); for d in ${gone[@]+"${gone[@]}"}; do reg_val gs "$d" started; if [[ $gs =~ ^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z$ ]]; then ts+=("$gs"); fi; done
+    if [ "${#ts[@]}" -gt 0 ] && te=$(set -o pipefail; printf '%s\n' "${ts[@]}" | date -f - +%s 2>/dev/null); then
+      mapfile -t te <<<"$te"
+      [ "${#te[@]}" != "${#ts[@]}" ] || for d in "${!ts[@]}"; do EPOCH[${ts[d]}]=${te[d]}; done
+    fi
+    epoch_v() { local -n _ev=$1; _ev=${2:+${EPOCH[$2]:-}}; [ -n "$_ev" ] || _ev=$(date -d "$2" +%s 2>/dev/null) || _ev=''; }
     for d in ${runs[@]+"${runs[@]}"}; do
       [ -z "$WANT_ACTOR$WANT_FEATURE" ] || list_match "$d" || continue
       reg_val sl "$d" slug
@@ -3639,13 +3653,13 @@ $vout}"
     for d in ${gone[@]+"${gone[@]}"}; do
       [ -n "$d" ] || continue
       [ -z "$WANT_ACTOR$WANT_FEATURE" ] || list_match "$d" || continue
-      reg_val sl "$d" slug; reg_val gs "$d" started; ste=$(date -d "$gs" +%s 2>/dev/null) || ste=''
+      reg_val sl "$d" slug; reg_val gs "$d" started; epoch_v ste "$gs"
       ages=''
       if [[ $ste =~ ^[0-9]{1,12}$ ]]; then
         age=$((nowe - ste)); ages=$(( age < 0 ? 0 : age ))
         if [ "$age" -ge 86400 ]; then ag="$((age / 86400))d"; elif [ "$age" -ge 3600 ]; then ag="$((age / 3600))h"; else ag="$((age / 60))m"; fi
       else ag='?'; fi
-      sv=$(saved_of "$d"); list_application "$d"
+      saved_of_v sv "$d"; list_application "$d"
       reg_val ab "$d" ability
       plain_v ab "$ab"; plain_v sl "${sl:--}"
       if [ -n "$JSON" ]; then

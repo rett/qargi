@@ -27,9 +27,9 @@ lib/journal_keys.py share=29
 lib/jsonplan.py share=21
 lib/keep_files.py share=13
 lib/lane.py share=16
-lib/lead_state.py share=22 header=8562 long=1836
+lib/lead_state.py share=21 header=8562 long=1836
 lib/legacy_runs.py share=14
-lib/lib.sh share=49 long=10428
+lib/lib.sh share=48 long=10414
 lib/linker.py share=11 header=1383
 lib/local.sh share=37 header=10599 long=20771
 lib/local_run.py share=12
@@ -109,7 +109,7 @@ tests/hermetic.py share=16
 tests/hermetic.sh share=61 header=3847 long=941
 tests/hermetic_lint.py share=18
 tests/providers/broken/lib/providers/broken-local/adapter share=21 header=1636
-tests/run.sh share=28 header=5924
+tests/run.sh share=28 header=5923
 tests/test_attempt_integration.py header=988 history=1
 tests/test_conformance_selftest.sh share=25 long=263
 tests/test_expect_tree.sh share=15 header=958

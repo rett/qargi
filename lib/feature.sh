@@ -225,11 +225,12 @@ merge_plain() {
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 run_verified_gate() {
   local slug=${1#agent/} rp d line n=0 lines='' rname
-  local -a names=()
+  local -a names=() runs=()
   reg_load; rp=$(readlink -f -- "$REPO" 2>/dev/null) || rp=$REPO
-  for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
+  reg_where runs '.slug == $s and ((.repo // "") == "" or .repo == $p) and ((.cleaned // "") == "")' --arg s "$slug" --arg p "$rp" \
+    || fail "could not read which runs of the lead's registry are of $1: nothing was changed"
+  for d in ${runs[@]+"${runs[@]}"}; do
     line=${LRUNS[$d]}
-    [ "$(jq -r --arg s "$slug" --arg p "$rp" 'select(.slug == $s and ((.repo // "") == "" or .repo == $p) and ((.cleaned // "") == "")) | "x"' <<<"$line" 2>/dev/null)" = x ] || continue
     [ -d "$d" ] || continue
     [ -z "$(jq -r '.verified // ""' <<<"$line" 2>/dev/null)" ] && [ ! -f "$d/verified" ] || continue
     n=$((n + 1)); lines+="  $d: qargi local verify $d"$'\n'
