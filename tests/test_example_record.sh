@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The example of the check-record/1 record (examples/check-record) and its readers. Run: bash tests/test_example_record.sh
+# The example of the check-record/2 record (examples/check-record) and its readers. Run: bash tests/test_example_record.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
 . tests/fixtures.sh
-ROOT=$PWD; EX=$ROOT/examples/check-record; V=$ROOT/tests/conformance/check-record/verify-record.py
+ROOT=$PWD; EX=$ROOT/examples/check-record; V=$ROOT/tests/conformance/check-record/verify-record.py; R=$ROOT/tests/conformance/check-record/record.py
 T=$(mktemp -d "$HERMETIC/ex.XXXXXX"); fail=0
 
 mkdir "$T/path"
@@ -30,7 +30,16 @@ done
 one() { local f; f=$(cd "$EX" && find records -name "*.$1.json"); [ "$(wc -w <<<"$f")" = 1 ] && echo "$f"; }
 P=$(one pass); F=$(one fail)
 { [ -n "$P" ] && [ -n "$F" ]; } || { no "records/ holds one pass and one fail record"; exit 1; }
-sigok() { ssh-keygen -Y verify -f "$EX/allowed_signers" -I example-signer -n check-record/1 -s "$1.sig" < "$1" >/dev/null 2>&1; }
+# by the lines of docs/start/check-a-record.md, which need no program of this repository
+sigok() {
+  python3 -I -c '
+import base64, json, sys
+e = json.load(open(sys.argv[1], "rb"))
+body = base64.b64decode(e["payload"])
+open(sys.argv[2] + "/pae", "wb").write(b"DSSEv1 28 application/vnd.in-toto+json %d %s" % (len(body), body))
+open(sys.argv[2] + "/sig", "wb").write(base64.b64decode(e["signatures"][0]["sig"]))' "$1" "$T" &&
+    ssh-keygen -Y verify -f "$EX/allowed_signers" -I example-signer -n check-record/2 -s "$T/sig" < "$T/pae" >/dev/null 2>&1
+}
 n=0; while IFS= read -r r; do sigok "$r" && n=$((n + 1)) || no "ssh-keygen refuses $r"; done < <(find "$EX/records" -name '*.json')
 [ "$n" = 4 ] && ok "ssh-keygen accepts the pass, the fail and their pending records" || no "$n of 4 signatures"
 verify_here() { bare python3 -I "$V" "$@" 2>&1; }
@@ -45,26 +54,27 @@ for word in pass fail; do
 done
 out=$(verify audit records); [ "$out" = "audit intact 4" ] && ok "records/ is an intact ledger" || no "audit: $out"
 
-changed() {  # OLD NEW: one byte of the pass record changed
+changed() {  # OLD NEW: one byte of the statement of the pass record changed
   rm -rf "$T/c"; cp -r "$EX/records" "$T/c"
   python3 -I -c '
-import sys
+import base64, json, sys
 path, old, new = sys.argv[1], sys.argv[2].encode(), sys.argv[3].encode()
-data = open(path, "rb").read()
+text = open(path, "rb").read()
+data = base64.b64decode(json.loads(text)["payload"])
 out = data.replace(old, new, 1)
 assert len(out) == len(data) and sum(a != b for a, b in zip(data, out)) == 1, "not a change of one byte"
-open(path, "wb").write(out)' "$T/c/${P#records/}" "$1" "$2"
+open(path, "wb").write(text.replace(base64.b64encode(data), base64.b64encode(out), 1))' "$T/c/${P#records/}" "$1" "$2"
 }
-commit=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["subject"]["commit"])' "$EX/$P")
+commit=$(python3 -IB "$R" commit "$EX/$P")
 other=0; [ "${commit:0:1}" != 0 ] || other=1
-for c in '"exit":0|"exit":1' '"result":"pass"|"result":"pasz"' '"seconds":0|"seconds":9' 'example-host|example-hosu' "\"commit\":\"$commit|\"commit\":\"$other${commit:1}"; do
+for c in '"exit":0|"exit":1' '"result":"pass"|"result":"pasz"' '"seconds":0|"seconds":9' 'example-host|example-hosu' "\"gitCommit\":\"$commit|\"gitCommit\":\"$other${commit:1}"; do
   changed "${c%|*}" "${c#*|}" || { no "cannot make the change $c"; continue; }
   r=$T/c/${P#records/}; out=$(verify key "${r%/*}" --repo "$T/repo" --trust . --checks checks.txt); rc=$?
   { [ "$rc" = 1 ] && grep -q '^verdict invalid$' <<<"$out" && ! sigok "$r"; } && ok "one byte changed (${c#*|}): verdict invalid" || no "$c (rc=$rc): $out"
 done
 
 out=$(python3 -I - "$EX" <<'PY'
-import json, pathlib, re, sys
+import base64, json, pathlib, re, sys
 ex = pathlib.Path(sys.argv[1])
 def strings(v):
     if isinstance(v, str):
@@ -77,13 +87,14 @@ for f in sorted(p for p in (ex / 'records').rglob('*') if p.is_file()):
         if not re.fullmatch(r'\d+ [0-9a-f]{64} [0-9a-f/]+/none/\d{4}\.pass\.json\n', f.read_text()):
             print(f.name, 'is not a relative path')
     elif f.suffix == '.json':
-        r = json.loads(f.read_bytes())
+        s = json.loads(base64.b64decode(json.loads(f.read_bytes())['payload'], validate=True))
+        r = s['predicate']
         if (r['runner']['host'], r['runner']['signer']) != ('example-host', 'example-signer'):
             print(f.name, 'names', r['runner']['host'], r['runner']['signer'])
-        print(*(f'{f.name}: {s}' for s in strings(r) if re.search(r'(^|[\s=:\'"])/|~/|@', s)), sep='\n', end='')
-    elif f.suffix != '.sig':
-        print(f.name, 'is no record, signature or HEAD')
-if not re.fullmatch(r'example-signer namespaces="check-record/1" ssh-ed25519 [A-Za-z0-9+/]+\n', (ex / 'allowed_signers').read_text()):
+        print(*(f'{f.name}: {s}' for s in strings([r, s['subject']]) if re.search(r'(^|[\s=:\'"])/|~/|@', s)), sep='\n', end='')
+    else:
+        print(f.name, 'is no record or HEAD')
+if not re.fullmatch(r'example-signer namespaces="check-record/2" ssh-ed25519 [A-Za-z0-9+/]+\n', (ex / 'allowed_signers').read_text()):
     print('allowed_signers is not one line for example-signer')
 PY
 ) && [ -z "$out" ] && ok "the records name no path, host or user; allowed_signers holds one public key" || no "records: $out"

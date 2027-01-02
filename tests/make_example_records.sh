@@ -22,7 +22,7 @@ rm -rf "$new/records"
 mkdir "$T/home" "$T/tmp"
 ssh-keygen -q -t ed25519 -N '' -C example-signer -f "$T/key"
 read -r type blob _ < "$T/key.pub"
-printf 'example-signer namespaces="check-record/1" %s %s\n' "$type" "$blob" > "$new/allowed_signers"
+printf 'example-signer namespaces="check-record/2" %s %s\n' "$type" "$blob" > "$new/allowed_signers"
 sh "$new/make-repo.sh" "$T/repo" > /dev/null
 # a published record should name no real installation
 gate() {
@@ -33,7 +33,7 @@ rc=0; gate broken || rc=$?
 [ "$rc" = 1 ] || { echo "the gate on broken gave exit $rc, not a fail" >&2; exit 1; }
 gate good
 # no step log: it holds the paths of the machine that ran it
-( cd "$T/ledger" && find check-record-1 -type f \( -name '*.json' -o -name '*.sig' -o -name HEAD \) -print ) > "$T/files"
+( cd "$T/ledger" && find check-record-2 -type f \( -name '*.json' -o -name HEAD \) -print ) > "$T/files"
 while IFS= read -r f; do
   mkdir -p "$new/records/$(dirname "$f")"; cp "$T/ledger/$f" "$new/records/$f"
 done < "$T/files"

@@ -1746,8 +1746,8 @@ def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when
 def owner_check(signers_data, principal, application, namespace, message, armored, workdir, now=None, allowed_signers=None):
     """The receipt (dict) of an owner signature ARMORED over MESSAGE by PRINCIPAL in NAMESPACE under the qargi-owner policy, checked
     against the owner signers file SIGNERS_DATA (bytes, read once) at NOW (an aware datetime, default the current time); OwnerRefusal
-    otherwise. ALLOWED_SIGNERS: the trust set's allowed_signers (bytes), whose keys an owner key must not be. The order of the checks
-    is owner_sig.py's, so a signature that breaks two rules gives the same code in both."""
+    otherwise. ALLOWED_SIGNERS: the trust set's allowed_signers, whose keys an owner key must not be. The order of the checks is
+    owner_sig.py's, so that two broken rules give the same code in both."""
     when = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc).replace(microsecond=0)
     entries = ow_signers(signers_data)
     if allowed_signers is not None:
