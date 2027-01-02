@@ -1164,18 +1164,19 @@ fx_O47() {
     python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --env none --require-objects --record-ref "$2" --old-record-ref "$3" >"$FX/o-ids.out" 2>&1 </dev/null
     expect_eq "$?" 2 "the exit of the ci mode: $1"
     ! grep -q '^ci \(accepted\|rejected\)' "$FX/o-ids.out" || fail "$1: a decision was printed: $(cr_tail "$FX/o-ids.out")"
+    grep -qF -e "$4" "$FX/o-ids.out" || fail "$1: the message does not say why: $(cr_tail "$FX/o-ids.out")"
   }
-  o_no_decision 'the record ref is at another id' "$B0" "$old"
-  o_no_decision 'none for a record ref that is there' none "$old"
-  o_no_decision 'the ref of version 1 is at another id' "$id" "$PLANTED"
-  o_no_decision 'none for a ref of version 1 that is there' "$id" none
+  o_no_decision 'the record ref is at another id' "$B0" "$old" "--record-ref says $B0, and refs/check-record/2/$TREE_S1 in the repository is at $id"
+  o_no_decision 'none for a record ref that is there' none "$old" "--record-ref says none, and refs/check-record/2/$TREE_S1 is in the repository"
+  o_no_decision 'the ref of version 1 is at another id' "$id" "$PLANTED" "--old-record-ref says $PLANTED, and refs/check-record/1/$TREE_S1 in the repository is at $old"
+  o_no_decision 'none for a ref of version 1 that is there' "$id" none "--old-record-ref says none, and refs/check-record/1/$TREE_S1 is in the repository"
   cr_git -C "$FX/ci.git" update-ref -d "refs/check-record/1/$TREE_S1"
-  o_no_decision 'the ref of version 1 was not fetched' "$id" "$old"
+  o_no_decision 'the ref of version 1 was not fetched' "$id" "$old" "--old-record-ref says $old, and refs/check-record/1/$TREE_S1 in the repository is not there"
   rm -rf "$FX/cut.git"
   cr_git init -q --bare "$FX/cut.git" && cr_git -C "$FX/cut.git" fetch -q "file://$FX/ci.git" '+refs/*:refs/*' &&
     cr_git -C "$FX/cut.git" fetch -q --depth 1 "file://$REM" "+refs/check-record/1/$TREE_S1:refs/check-record/1/$TREE_S1" || fail "cannot make the cut repository"
   mv "$FX/ci.git" "$FX/whole.git" && mv "$FX/cut.git" "$FX/ci.git" || fail "cannot change the repositories"
-  o_no_decision 'the history of version 1 is cut' "$id" "$old"
+  o_no_decision 'the history of version 1 is cut' "$id" "$old" "the history of $old is cut at $PLANTED"
 }
 
 # nobody can name an unreadable file, so after one in the first commit every later root is a late one (spec 9.4 and 11.4, item 8)
@@ -1221,4 +1222,88 @@ fx_O49() {
     # the signature of no-pae has the right form, so the file is readable and lies where it belongs
     [ "$kind" = no-pae ] || grep -qF "reject: item 9: the file '$p' " "$CI_OUT" || fail "$kind: CI does not reject by item 9: $(cr_tail "$CI_OUT")"
   done < <(python3 -IB "$CR_DIR/record.py" damages)
+}
+
+# GIT-DIR MODE NAME OID: the tree with this one entry, whatever its mode is
+o_odd_tree() { printf '%s %s %s\t%s\n' "$2" "$(cr_git -C "$1" cat-file -t "$4")" "$4" "$3" | cr_git -C "$1" mktree; }
+
+# git reads on below a directory 40755, so no such entry of a ref is passed over (spec 9.5 and 11.4, items 8 and 12)
+fx_O50() {
+  local d n t mode tip root
+  local -a names
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_S1")
+  names=("$B0" "$SHA_NONE" none "$PA")
+  for mode in 40755 40700; do
+    t=$(o_odd_tree "$REM" 100644 0001.fail.json "$(printf x | cr_git -C "$REM" hash-object -w --stdin)") &&
+      for n in 3 2 1 0; do t=$(o_odd_tree "$REM" "$mode" "${names[n]}" "$t") || break; done &&
+      cr_git -C "$REM" update-ref "refs/check-record/1/$TREE_S1" "$(mkct "$REM" "$t" 'another mode')" || fail "cannot make the ref of version 1"
+    cr_git -C "$REM" cat-file tree "$t" | grep -qa "^$mode " || fail "the setup has not the mode $mode"
+    o_ci "$S1" "$B0" "$d"
+    o_expect_ci rejected pass
+    grep -q "^reject: item 12: .* with the mode $mode" "$CI_OUT" || fail "$mode: CI does not reject by item 12: $(cr_tail "$CI_OUT")"
+    gate run --commit "$S1" --checks "$CHECKS" --ledger "$L2" --remote "$REM"
+    case "$RC $WORD" in '1 refused'|'1 error') ;; *) fail "$mode: exit $RC, status word '${WORD:--}', wanted refused or error (stderr: $(cr_tail "$ERR"))" ;; esac
+    expect_eq "$(ledger_files "$L2")" "" "$mode: the records of the second ledger"
+  done
+  cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_S1"
+  root=$(mkct "$REM" "$(o_odd_tree "$REM" 40755 "$B0" "$(cr_git -C "$REM" rev-parse "$tip:$B0")")" 'another mode') &&
+    cr_git -C "$REM" update-ref "refs/check-record/2/$TREE_S1" "$(mkct "$REM" "$(treeof "$tip" "$REM")" 'on top' "$root")" || fail "cannot set the record ref"
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci rejected invalid
+  grep -q '^reject: item 8: .* with the mode 40755' "$CI_OUT" || fail "CI does not reject by item 8: $(cr_tail "$CI_OUT")"
+}
+
+# the target has to be the first parent, not any parent, and is given by its id: a tag wins over the branch of its name (spec 11.4)
+fx_O51() {
+  local d x c opt
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  x=$(mkc "$REPO" "$B0" 'not on the branch' 'x.txt=never gated\n') && c=$(mkct "$REPO" "$(treeof "$x")" 'a merge' "$x" "$S1") &&
+    cr_git -C "$REPO" update-ref refs/heads/c "$c" || fail "cannot make the commits"
+  gate run --commit "$c" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$c" "$x" "$d" none "$S1"
+  o_expect_ci accepted pass
+  o_decide "$c" "$S1" "$d" none
+  o_expect_ci rejected pass
+  grep -q '^reject: item 2: ' "$CI_OUT" || fail "CI does not reject by item 2: $(cr_tail "$CI_OUT")"
+  cr_git -C "$FX/ci.git" update-ref refs/heads/main "$S1" && cr_git -C "$FX/ci.git" update-ref refs/tags/main "$x" || fail "cannot make the names"
+  cr_ci "$FX/ci.git" "$c" --target main --digest "$d" --env none >"$FX/o-name.out"
+  expect_eq "$?" 2 "the exit of the ci mode with a name for --target"
+  grep -q -e '--target takes the full object id' "$FX/o-name.out" || fail "the message does not say why: $(cr_tail "$FX/o-name.out")"
+  cr_git -C "$FX/ci.git" update-ref refs/heads/c "$c" || fail "cannot make the name"
+  cr_ci "$FX/ci.git" refs/heads/c --target "$x" --digest "$d" --env none >"$FX/o-name.out"
+  expect_eq "$?" 2 "the exit of the ci mode with a name for --commit"
+  grep -q -e '--commit takes the full object id' "$FX/o-name.out" || fail "the message does not say why: $(cr_tail "$FX/o-name.out")"
+}
+
+# a record file with the all-zero id beside the only root of the first commit: what it held cannot be known (spec 11.4, item 8). A server does not
+# take it, so it is made in the CI repository.
+fx_O52() {
+  local d p k t ref f new
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS"); p=$B0/$d/none/$PA; ref=refs/check-record/2/$TREE_S1
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$S1" "$B0" "$d"
+  o_expect_ci accepted pass
+  k=$(cr_git -C "$FX/ci.git" rev-parse "$ref:$p") || fail "no directory $p in the record ref"
+  for f in with without; do
+    t=$({ cr_git -C "$FX/ci.git" ls-tree "$k"; [ "$f" = without ] || printf '100644 blob %040d\t0007.fail.json\n' 0; } | cr_git -C "$FX/ci.git" mktree --missing) &&
+      t=$(o_odd_tree "$FX/ci.git" 40000 "$PA" "$t") && t=$(o_odd_tree "$FX/ci.git" 40000 none "$t") &&
+      t=$(o_odd_tree "$FX/ci.git" 40000 "$d" "$t") && t=$(o_odd_tree "$FX/ci.git" 40000 "$B0" "$t") &&
+      new=$(mkct "$FX/ci.git" "$t" "$f") && new=$(mkct "$FX/ci.git" "$(treeof "$ref" "$FX/ci.git")" 'on top' "$new") &&
+      cr_git -C "$FX/ci.git" update-ref "$ref" "$new" || fail "cannot make the record ref"
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --digest "$d" --env none --require-objects --record-ref "$new" --old-record-ref none \
+      >"$FX/o-zero.out" 2>&1 </dev/null
+    case "$? $f" in
+      '0 without') ;;
+      '1 with') grep -q '^reject: item 8: the record ref has no first root' "$FX/o-zero.out" || fail "CI does not reject by item 8: $(cr_tail "$FX/o-zero.out")" ;;
+      *) fail "the decision $f the file is wrong: $(cr_tail "$FX/o-zero.out")" ;;
+    esac
+  done
 }
