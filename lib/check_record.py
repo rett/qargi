@@ -1331,12 +1331,22 @@ def verify_key(ledger, key, trust, objects=None, require_objects=False, checks=N
     return verify_keydir(disk_entries(keydir), ctx)
 
 
-def _digests(ledger, tree, base, env):
-    parent = os.path.join(ledger.base, tree, base or 'root')
+def _listed(top, *parts):
+    """The names in the directory TOP/PARTS, none when it is not there. OSError otherwise, also for a link to nothing: it can hide a fail."""
+    d = top
+    for p in parts:
+        d = os.path.join(d, p)
+        if os.path.islink(d):
+            os.stat(d)
     try:
-        return sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d) and os.path.isdir(os.path.join(parent, d, env)))
+        return sorted(os.listdir(d))
     except (FileNotFoundError, NotADirectoryError):
         return []
+
+
+def _digests(ledger, tree, base, env):
+    at = (ledger.base, tree, base or 'root')
+    return [d for d in _listed(*at) if HEX64_RE.fullmatch(d) and _listed(*at, d, env)]
 
 
 def _subject_of(entry, where, todo):
