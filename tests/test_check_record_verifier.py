@@ -871,11 +871,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(seen, {True, False})
 
     def test_the_cost(self):
-        """The most that one statement can hold: many paths of each kind, and one with 250,000 ancestors."""
+        """The most that one statement can hold: many paths of each kind, and one path with 400,000 parts, beside one declared path
+        of its length and beside declared paths of 600 lengths."""
         start = time.process_time()
         covered = V.coverage(['a'] * 80000 + ['z'])
         self.assertTrue(all(covered('z/%05d' % n) for n in range(4000)))
-        self.assertFalse(V.coverage(['b' * 499999])('a/' * 250000 + 'a'))
+        deep = 'a/' * 399999 + 'a'
+        for declared in (['b' * len(deep)], ['b' * n for n in range(1, 601)]):
+            self.assertFalse(V.coverage(declared)(deep))
+        self.assertTrue(V.coverage([deep[:-2]])(deep))
         self.assertLess(time.process_time() - start, 5)
 
 
