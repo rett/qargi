@@ -632,7 +632,7 @@ class Contract(unittest.TestCase):
                       "The lead's grantee key is allowed", "lives below the state root and is new at every epoch",
                       "verified and kept where the push is made (R108), never by the lead's own records",
                       "A marshal key is never present",
-                      "A key of the namespace `check-record/1` whose principal `.check-record/allowed_signers` lists is never present",
+                      "A key of the namespace `check-record/2` whose principal `.check-record/allowed_signers` lists is never present",
                       "a push credential by another road"):
             with self.subTest(words=words):
                 self.assertIn(words, r101)
@@ -709,7 +709,7 @@ class Contract(unittest.TestCase):
             with self.subTest(rule=108, words=words):
                 self.assertIn(words, r108)
         for words in ("`refs/qargi/*` has nothing to push on a seated project, so it is refused",
-                      "`refs/check-record/1/*` is in the policy", "Marshal records signed by the broker's key are not R47"):
+                      "`refs/check-record/2/*` is in the policy", "Marshal records signed by the broker's key are not R47"):
             with self.subTest(rule=108, words=words):
                 self.assertIn(words, r108)
         for rule in ("R9", "R10", "R33", "R89", "R101", "R102"):
@@ -958,7 +958,7 @@ class Contract(unittest.TestCase):
         self.assertIsNone(outside_the_roots("<clone>/.git/info/exclude"))
         self.assertIsNotNone(outside_the_roots("<clone>/.git/config"))
         self.assertIsNotNone(outside_the_roots("<state_root>/runs"))
-        for word in ("refs/heads/develop", "refs/check-record/1/*", "refs/qargi/*", "check-record/1", ".check-record/allowed_signers"):
+        for word in ("refs/heads/develop", "refs/check-record/2/*", "refs/qargi/*", "check-record/2", ".check-record/allowed_signers"):
             with self.subTest(word=word):
                 self.assertIsNone(outside_the_roots(word))
         for word in ("/refs/heads/develop", "<clone>/refs/heads/x", "$OTHER/refs/x", "check-record/x", ".check-record/sandbox_profiles",
@@ -1919,7 +1919,7 @@ class Seat(unittest.TestCase):
     def test_R108_what_the_relay_does_and_checks(self):
         """R108: a condition of the supervising layer: the relay pushes only when the seat (held by a lead, the request's
         project, epoch and tx, checked by broker intake), the closed policy (feature and agent branches create or fast-forward;
-        develop only a --no-ff merge onto its old tip with a grant; refs/check-record/1 only for the authority side's own gate;
+        develop only a --no-ff merge onto its old tip with a grant; refs/check-record/2 only for the authority side's own gate;
         refs/qargi, master and tags refused), the objects (exact ids fetched from the clone with hooks, filters, alternates and
         config ignored, then fsck and a byte limit), the destination leases, its own secret scan in the mirror from the
         destination's tip (for creation a merge base with a remote tip read live in step 1), the gate record of develop

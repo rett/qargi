@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Q of the check-record/1 conformance suite: gc-subjects (spec 6.2, 13.1).
+# Group Q of the check-record/2 conformance suite: gc-subjects (spec 6.2, 13.1).
 #
 # a step to be found sleeps a duration unique to the fixture (cr_dur); Q02 retries with a longer step when the step ended before gc-subjects did
 
@@ -44,7 +44,7 @@ q_dead() {
   kill -9 "$BG_PID" 2>/dev/null
   gate_wait A
   wait_until 5 q_gone "sleep $dur" || fail "5 s after the gate was killed a process of step a is alive (spec 6.4)"
-  RID=$(jget "$K/0000.pending.json" /run_id) || fail "the pending record has no run_id"
+  RID=$(rget "$K/0000.pending.json" /runId) || fail "the pending record has no runId"
   REF=refs/check-record/subject/$RID
   expect_eq "$(q_refs refs/check-record/subject/)" "$REF $S1" "the subject refs left by the killed run (spec 6.2: kept until the run's last record)"
 }
@@ -53,7 +53,7 @@ q_interrupted() {
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 1 fail
   expect_file "$K/0001.fail.json"
-  expect_eq "$(jget "$K/0001.fail.json" /run_id)" "$RID" "/run_id of the interrupted fail"
+  expect_eq "$(rget "$K/0001.fail.json" /runId)" "$RID" "/runId of the interrupted fail"
 }
 
 
@@ -108,7 +108,7 @@ fx_Q04() {
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 1 error
   expect_file "$k/0001.aborted.json"
-  rid=$(jget "$k/0000.pending.json" /run_id) || fail "the pending record has no run_id"
+  rid=$(rget "$k/0000.pending.json" /runId) || fail "the pending record has no runId"
   cr_git -C "$REPO" update-ref "refs/check-record/subject/$rid" "$S1" || fail "cannot re-create the subject ref"
   q_gc 1 0
   expect_eq "$(q_refs refs/check-record/subject/)" "" "the subject refs after gc-subjects"
@@ -153,7 +153,7 @@ fx_Q08() {
   q_interrupted
   cr_git -C "$REPO" update-ref refs/heads/side "$B0" &&
   cr_git -C "$REPO" update-ref refs/tags/t0 "$B0" &&
-  cr_git -C "$REPO" update-ref "refs/check-record/1/$TREE_S1" "$S1" &&
+  cr_git -C "$REPO" update-ref "refs/check-record/2/$TREE_S1" "$S1" &&
   cr_git -C "$REPO" update-ref refs/check-record/preview/y "$S1" &&
   cr_git -C "$REPO" update-ref "refs/check-record/subject/fedcba9876543210fedcba9876543210" "$S1" || fail "cannot make the other refs"
   refs_before=$(q_refs refs/ | grep -v "^$REF ")

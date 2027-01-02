@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sandbox profiles of check-record/1 (spec section 6.4): write one in canonical form and print its sha256.
+"""Sandbox profiles of check-record/2 (spec section 6.4): write one in canonical form and print its sha256.
 
     profile.py builtin ID [--dir DIR]   ID is none, default or fix: print its sha256; with --dir, also write DIR/ID.json
                                         (none is never written: a file none.json is refused by an implementation)

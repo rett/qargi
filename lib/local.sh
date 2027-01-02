@@ -119,7 +119,7 @@ home_residue() {
 
 # drop_tool_refs -> stdin without the refs under refs/qargi/ and refs/check-record/ (lines "local REF SHA" and "remote SHA REF"). The marshal
 # refs backend keeps its records under refs/qargi/ and the lead's renewer fetches and pushes them during a run; the exact-commit gate
-# (check-record/1) keeps its subject, preview and record refs under refs/check-record/ in the lead's clone of the repository; neither is an
+# (check-record/2) keeps its subject, preview and record refs under refs/check-record/ in the lead's clone of the repository; neither is an
 # agent push. Only those two namespaces: refs/qargi-x/, refs/check-record-x/ and every other ref stay compared.
 drop_tool_refs() { awk '{ r = ($1 == "local") ? $2 : $3 } r !~ /^refs\/(qargi|check-record)\//'; }
 

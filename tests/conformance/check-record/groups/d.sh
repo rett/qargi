@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group D of check-record/1: the checks digest, pins and golden record (spec 5); digests are compared with digest.py's.
+# Group D of check-record/2: the checks digest, pins and golden record (spec 5); digests are compared with digest.py's.
 
 # d_refused LABEL ARGS...: S1 with CHECKS and ARGS must be refused (exit 2, no status line, no ledger change).
 d_refused() {
@@ -17,11 +17,11 @@ fx_D01() {
   mkfixrepo
   mkchecks '# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n'
   printf '#!/bin/sh\nexec make test\n' > "$W/run-tests.sh"
-  expect_eq "$(sha256_file "$CHECKS")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "sha256 of the checks file of spec 5"
-  expect_eq "$(sha256_file "$W/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "sha256 of the pin of spec 5"
+  expect_eq "$(sha256_file "$CHECKS")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "sha256 of the example checks file of the statement document, 3.2"
+  expect_eq "$(sha256_file "$W/run-tests.sh")" 4ce958798e7a2b471a52ec3041c1e854f38ea0a17a9ee864d9ae1fef0e767347 "sha256 of the example pin of the statement document, 3.2"
   gate check --commit "$S1" --checks "$CHECKS" --pin "$W/run-tests.sh"
   expect_status 1 none
-  expect_eq "$ST_DIGEST" 06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb "the digest of the status line"
+  expect_eq "$ST_DIGEST" 11c6e27d3ea35e4eedeeac73f8a1c1ba9143a0fde7a0f225b1758182713acb6d "the digest of the status line"
 }
 
 fx_D02() {
@@ -43,10 +43,10 @@ fx_D02() {
   expect_status 0 pass
   expect_eq "$ST_DIGEST" "$dig" "the digest of the run"
   k=$(keydir "$TREE_S1" "$B0" "$dig" none)
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/0/name)" a.sh "/checks/pins/0/name"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/1/name)" b.sh "/checks/pins/1/name"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/0/sha256)" "$(sha256_file "$W/a.sh")" "/checks/pins/0/sha256"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/1/sha256)" "$(sha256_file "$W/b.sh")" "/checks/pins/1/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/0/name)" a.sh "/checks/pins/0/name"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/1/name)" b.sh "/checks/pins/1/name"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/0/sha256)" "$(sha256_file "$W/a.sh")" "/checks/pins/0/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/1/sha256)" "$(sha256_file "$W/b.sh")" "/checks/pins/1/sha256"
 }
 
 fx_D03() {
@@ -121,9 +121,9 @@ fx_D08() {
   gate_wait run
   expect_status 0 pass
   expect_eq "$ST_DIGEST" "$dig" "the digest is that of the original pin"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/0/name)" p.sh "/checks/pins/0/name"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/pins/0/sha256)" "$want" "/checks/pins/0/sha256"
-  expect_eq "$(jget "$k/0001.pass.json" /steps/1/result)" pass "step p"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/0/name)" p.sh "/checks/pins/0/name"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/pins/0/sha256)" "$want" "/checks/pins/0/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /steps/1/result)" pass "step p"
 }
 
 fx_D09() {
@@ -138,8 +138,8 @@ EOF
   k=$(keydir "$TREE_S1" "$B0" "$dig" none)
   gate run --commit "$S1" --checks "$CHECKS" --pin "$W/p.sh"
   expect_status 1 fail
-  expect_eq "$(jget "$k/0001.fail.json" /failed_step)" w "/failed_step"
-  expect_eq "$(jget "$k/0001.fail.json" /reason)" exit "/reason"
+  expect_eq "$(rget "$k/0001.fail.json" /failedStep)" w "/failedStep"
+  expect_eq "$(rget "$k/0001.fail.json" /reason)" exit "/reason"
   expect_eq "$(cat "$W/p.sh")" 'exit 0' "the original pin"
 }
 
@@ -153,10 +153,12 @@ fx_D10() {
   expect_status 0 pass
   expect_file "$k/0000.pending.json"
   expect_file "$k/0001.pass.json"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/id)" default "/runner/sandbox/id"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_DEFAULT" "/runner/sandbox/sha256"
-  expect_eq "$(jget "$k/0001.pass.json" /ledger_seq)" 1 "/ledger_seq"
-  expect_eq "$(jget "$k/0001.pass.json" /run_id)" "$(jget "$k/0000.pending.json" /run_id)" "/run_id against the pending record's"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/id)" default "/runner/sandbox/id"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_DEFAULT" "/runner/sandbox/sha256"
+  expect_eq "$(rget "$k/0001.pass.json" /ledgerSeq)" 1 "/ledgerSeq"
+  expect_eq "$(rget "$k/0001.pass.json" /runId)" "$(rget "$k/0000.pending.json" /runId)" "/runId against the pending record's"
+  python3 -IB "$CR_DIR/record.py" statement "$k/0000.pending.json" > "$FX/d-pending" && python3 -IB "$CR_DIR/record.py" statement "$k/0001.pass.json" > "$FX/d-pass" ||
+    fail "the records carry no statement"
   out=$(python3 -I -c '
 import hashlib, json, re, sys
 
@@ -183,13 +185,14 @@ def is_str(x):
 
 
 try:
-    rec = json.loads(record_bytes.decode("ascii"))
+    stm = json.loads(record_bytes.decode("ascii"))
     pend = json.loads(pending_bytes.decode("ascii"))
-    need(canonical(rec) == record_bytes, "the record is not the canonical JSON of its own parse")
+    need(canonical(stm) == record_bytes, "the statement is not the canonical JSON of its own parse")
+    rec, pend = stm["predicate"], pend["predicate"]
     stamp = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
     hex64 = re.compile(r"[0-9a-f]{64}\Z")
     pending_sha = hashlib.sha256(pending_bytes).hexdigest()
-    for f in ("started", "ended"):
+    for f in ("startedAt", "endedAt"):
         need(is_str(rec[f]) and stamp.match(rec[f]), "/%s is not YYYY-MM-DDTHH:MM:SSZ" % f)
         rec[f] = "2026-01-01T00:00:00Z"
     for s in rec["steps"]:
@@ -203,14 +206,18 @@ try:
     need(isinstance(log, dict) and sorted(log) == ["bytes", "sha256"] and is_str(log["sha256"]) and hex64.match(log["sha256"])
          and isinstance(log["bytes"], int) and not isinstance(log["bytes"], bool), "/log is not {sha256, bytes}")
     rec["log"] = {"bytes": 0, "sha256": "0" * 64}
-    for f in ("prev", "ledger_prev", "tree_prev"):
-        need(rec[f] == pending_sha, "/%s is not the sha256 of the pending record (%s, wanted %s)" % (f, rec[f], pending_sha))
+    for f in ("prev", "ledgerPrev", "treePrev"):
+        need(rec[f] == pending_sha, "/%s is not the hash of the pending record (%s, wanted %s)" % (f, rec[f], pending_sha))
         rec[f] = "0" * 64
-    need(rec["run_id"] == pend["run_id"] and is_str(rec["run_id"]) and re.match(r"[0-9a-f]{32}\Z", rec["run_id"]),
-         "/run_id is not the pending record\x27s 32 hex")
-    rec["run_id"] = "0" * 32
-    if not problems and canonical(rec) != golden:
+    need(rec["runId"] == pend["runId"] and is_str(rec["runId"]) and re.match(r"[0-9a-f]{32}\Z", rec["runId"]),
+         "/runId is not the pending record\x27s 32 hex")
+    rec["runId"] = "0" * 32
+    if not problems and canonical(stm) != golden:
         gold = json.loads(golden.decode("ascii"))
+        for f in ("_type", "predicateType", "subject"):
+            if stm[f] != gold[f]:
+                problems.append("%s differs: record %s, golden %s" % (f, json.dumps(stm[f]), json.dumps(gold[f])))
+        gold = gold["predicate"]
         for f in sorted(set(rec) | set(gold)):
             if rec.get(f, "<absent>") != gold.get(f, "<absent>"):
                 problems.append("/%s differs: record %s, golden %s" % (f, json.dumps(rec.get(f, "<absent>"), sort_keys=True), json.dumps(gold.get(f, "<absent>"), sort_keys=True)))
@@ -221,7 +228,7 @@ except Exception as e:
 if problems:
     print("; ".join(problems))
     sys.exit(1)
-' "$k/0000.pending.json" "$k/0001.pass.json" "$CR_DIR/golden/pass-record.json" 2>&1) || fail "the pass record is not the golden record: $out"
+' "$FX/d-pending" "$FX/d-pass" "$CR_DIR/golden/pass-record.json" 2>&1) || fail "the pass record is not the golden record: $out"
   return 0
 }
 
@@ -246,9 +253,9 @@ fx_D11() {
   expect_file "$k/0001.pass.json" "the record under default"
   k=$(keydir "$TREE_S1" "$B0" "$dig" none "$L2")
   expect_file "$k/0001.pass.json" "the record under none, in the same key directory"
-  expect_eq "$(jget "$(keydir "$TREE_S1" "$B0" "$dig" none "$L")/0001.pass.json" /runner/sandbox/id)" default "/runner/sandbox/id under default"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/id)" none "/runner/sandbox/id under none"
-  expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_NONE" "/runner/sandbox/sha256 under none"
+  expect_eq "$(rget "$(keydir "$TREE_S1" "$B0" "$dig" none "$L")/0001.pass.json" /runner/sandbox/id)" default "/runner/sandbox/id under default"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/id)" none "/runner/sandbox/id under none"
+  expect_eq "$(rget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_NONE" "/runner/sandbox/sha256 under none"
   expect_eq "$(ledger_files "$L2")" "$(ledger_files "$L")" "the record files of the two ledgers (one key directory)"
   gate check --commit "$S1" --checks "$CHECKS" --ledger "$L"
   expect_status 0 pass

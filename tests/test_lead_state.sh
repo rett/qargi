@@ -68,7 +68,7 @@ cd "$A/work" || exit 1
 SA "$DA" marshal claim f1 --project app --as alice --goal "ship the thing" >"$T/o" 2>&1 || no "setup: claim f1: $(tail -2 "$T/o")"
 [ -f "$A/s/features/app-f1.json" ] && [ -f "$A/s/marshal/instance.json" ] && ok "setup: the marshal record and the instance id exist" || no "setup: no record or instance: $(ls -R "$A/s" | head -20)"
 mkdir -p "$A/s/history" "$A/s/release" "$A/s/finish-intent" "$A/s/credentials" "$A/c/credentials" "$A/s/plans" "$A/s/grants" "$A/s/handoff" "$A/s/env" \
-  "$A/c/packs/skills/s1" "$A/c/packs/providers/p1" "$A/c/packs/media/m1" "$A/home/.qargi/memory/projects/app/roles/build" "$A/s/check-records/check-record-1/aa/bb" "$A/s/marshal"
+  "$A/c/packs/skills/s1" "$A/c/packs/providers/p1" "$A/c/packs/media/m1" "$A/home/.qargi/memory/projects/app/roles/build" "$A/s/check-records/check-record-2/aa/bb" "$A/s/marshal"
 hist() {  # ID VERB: one history line of the project app
   jq -nc --arg id "$1" --arg v "$2" '{schema: 1, kind: "qargi-history-entry", entry_kind: "suite", id: $id, project: "app", time: "2026-12-01T10:00:00Z", verb: $v, result: "pass"}'
 }
@@ -80,7 +80,7 @@ echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":[
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
 echo '{}' > "$A/c/projects/app-release.json"  # a stray answers file cannot claim app's finish intent
 echo 'lock' > "$A/s/finish-intent/app-release-1.0.0.json.lock"
-echo '{"pass":true}' > "$A/s/check-records/check-record-1/aa/bb/0001.pass.json"
+echo '{"pass":true}' > "$A/s/check-records/check-record-2/aa/bb/0001.pass.json"
 echo 'PRIVATE KEY' > "$A/s/credentials/grantee_lead_ed25519"
 echo 'TOKEN' > "$A/c/credentials/lead.token"
 echo '{"plan":1}' > "$A/s/plans/abc.json"
@@ -104,14 +104,14 @@ CRD=$TOOL/tests/conformance/check-record
 mkdir -p "$T/trust" "$T/gkeys" "$T/gprof" "$T/gpriv"
 cp "$CRD/keys/k-good" "$CRD/keys/k-good.pub" "$T/gkeys/" && chmod 600 "$T/gkeys/k-good"
 read -r gtyp gkey gcomment < "$CRD/keys/k-good.pub"
-printf '%s namespaces="check-record/1" %s %s\n' "$gcomment" "$gtyp" "$gkey" > "$T/trust/allowed_signers"
+printf '%s namespaces="check-record/2" %s %s\n' "$gcomment" "$gtyp" "$gkey" > "$T/trust/allowed_signers"
 printf 'none %s\ndefault %s\n' "$(python3 -I "$CRD/profile.py" builtin none)" "$(python3 -I "$CRD/profile.py" builtin default)" > "$T/trust/sandbox_profiles"
 printf 'none\n' > "$T/trust/envs"; printf 'a true\n' > "$T/gpass"
 SA "$DA" gate run --repo "$R" --ledger "$A/s/check-records" --private-root "$T/gpriv" --key "$T/gkeys/k-good" --profiles "$T/gprof" --trust "$T/trust" \
   --commit "$(git -C "$R" rev-parse feature/f1)" --checks "$T/gpass" --sandbox none >"$T/o" 2>&1 || no "setup: gate run: $(tail -3 "$T/o")"
-LEDGER_REC=$(cd "$A/s" && find check-records/check-record-1 -path '*/none/0001.pass.json')
-[ -n "$LEDGER_REC" ] && [ -f "$A/s/$LEDGER_REC.sig" ] && [ -f "$A/s/check-records/check-record-1/HEAD" ] && ok "setup: a signed ledger of qargi gate" || no "setup: no ledger: $(find "$A/s/check-records")"
-echo partial > "$A/s/check-records/check-record-1/.HEAD.tmp"; mkdir -p "$A/s/$(dirname "$LEDGER_REC")/.cache"; echo x > "$A/s/$(dirname "$LEDGER_REC")/.cache/x"
+LEDGER_REC=$(cd "$A/s" && find check-records/check-record-2 -path '*/none/0001.pass.json')
+[ -n "$LEDGER_REC" ] && [ -f "$A/s/check-records/check-record-2/HEAD" ] && ok "setup: a signed ledger of qargi gate" || no "setup: no ledger: $(find "$A/s/check-records")"
+echo partial > "$A/s/check-records/check-record-2/.HEAD.tmp"; mkdir -p "$A/s/$(dirname "$LEDGER_REC")/.cache"; echo x > "$A/s/$(dirname "$LEDGER_REC")/.cache/x"
 echo '{"r":1}' > "$A/s/marshal/app.remote"
 jq -n '{"refs/qargi/x":"aaaa"}' > "$A/s/features/.accepted-r2-app.json"
 echo '# a note' > "$A/home/.qargi/memory/projects/app/roles/build/note.md"
@@ -143,15 +143,15 @@ $JK validate qargi-lead-state "$M" 2>"$T/v" && ok "export: manifest.json is a va
 for p in config/projects/app.json config/packs/skills/s1/SKILL.md config/packs/skills/s1/.pack.json config/packs/providers/p1/.pack.json config/packs/accepted.json \
          config/packs/links.json records/marshal/app.signers records/marshal/app.enabled records/features/.accepted-r2-app.json records/features/app-f1.json \
          records/history/app.jsonl \
-         records/check-records/check-record-1/aa/bb/0001.pass.json memory/projects/app/roles/build/note.md handoff.json handoff.md repo.bundle; do
+         records/check-records/check-record-2/aa/bb/0001.pass.json memory/projects/app/roles/build/note.md handoff.json handoff.md repo.bundle; do
   { [ -f "$X/b1/$p" ] && jq -e --arg p "$p" '.files | map(.path) | index($p) != null' "$M" >/dev/null; } && ok "export: $p in the bundle and the manifest" || no "export: $p missing: $(jq -c '[.files[].path]' "$M")"
 done
 [ "$(jq -r '[.files[] | select(.path == "config/projects/app.json") | .class, .root, .rel] | @tsv' "$M")" = "$(printf 'answers\tQARGI_HOME\tconfig/projects/app.json')" ] && ok "export: an entry names its class, root and rel" || no "answers entry: $(jq -c '.files[0]' "$M")"
 bad=$(cd "$X/b1" && find . -type f | grep -E 'credentials|instance\.json|plans/|grants/|audit\.log|/handoff/|/env/|\.lock$|link\.md|media/|\.cache$|app\.remote|ref-journal')
 [ -z "$bad" ] && ok "export: nothing of the never-copied list, no lock, link, medium, dot file, fetch stamp or ref journal" || no "never-copied files in the bundle: $bad"
-[ -f "$A/s/$(dirname "$LEDGER_REC")/lock" ] && [ -f "$A/s/check-records/check-record-1/append.lock" ] \
+[ -f "$A/s/$(dirname "$LEDGER_REC")/lock" ] && [ -f "$A/s/check-records/check-record-2/append.lock" ] \
   && [ "$(jq '[.files[].path | select(startswith("records/check-records/")) | select(test("/lock$|/append[.]lock$|/[.]"))] | length' "$M")" = 0 ] \
-  && [ -f "$X/b1/records/$LEDGER_REC" ] && [ -f "$X/b1/records/check-records/check-record-1/HEAD" ] \
+  && [ -f "$X/b1/records/$LEDGER_REC" ] && [ -f "$X/b1/records/check-records/check-record-2/HEAD" ] \
   && ok "export: the ledger without the lock of a key directory, append.lock and its dot files" || no "ledger locks: $(jq -c '[.files[].path | select(startswith("records/check-records/"))]' "$M")"
 grep -rqF -e 'PRIVATE KEY' -e 'TOKEN' -e 'abc123' -e 'bob:pw' -e push_key "$X/b1" && no "a key, token, secret answer or URL user information is in the bundle" || ok "export: no key, token, secret-named answer, push grant or URL user information anywhere in the bundle"
 jq -e '[.not_copied[].what] | (map(test("instance id")) | any) and (map(test("credentials")) | any) and (map(test("audit log")) | any)' "$M" >/dev/null && ok "export: not_copied says what is never copied" || no "not_copied: $(jq -c .not_copied "$M")"
@@ -339,7 +339,7 @@ jq -e '.sealed == false and (has("sha256") | not) and (has("approved") | not)' "
 [ "$(jq -c '.user' "$B/c/packs/accepted.json")" = '{}' ] && ok "import: the acceptance withheld" || no "accepted: $(cat "$B/c/packs/accepted.json")"
 [ "$(jq -c '.links' "$B/c/packs/links.json")" = '[{"scope":"project","pack":"s1","project":"app"}]' ] && ok "import: the link made (it was in the plan)" || no "links: $(cat "$B/c/packs/links.json")"
 [ ! -e "$B/s/marshal/app.signers" ] && [ ! -e "$B/s/marshal/app.enabled" ] && [ ! -e "$B/s/features/.accepted-r2-app.json" ] && ok "import: the signers, the switch and the accepted marks not written" || no "marshal written: $(ls -a "$B/s/marshal" "$B/s/features")"
-[ ! -e "$B/s/check-records" ] && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$P" && grep -qF "no trust set to verify it against" "$P" \
+[ ! -e "$B/s/check-records" ] && grep -qF "  left out: state/check-records/check-record-2/ (the whole ledger of qargi gate, " "$P" && grep -qF "no trust set to verify it against" "$P" \
   && ! grep -qF "left out: state/$LEDGER_REC" "$P" && grep -qF '  record f1 (lead alice, status active): write' "$P" \
   && ok "import: a ledger with no trust set here left out whole, in one line of the plan; each marshal record named in the plan" \
   || no "ledger without trust: $(sed -n '/step records/,/step memory/p' "$P")"
@@ -476,20 +476,19 @@ imp SX "$T/cb-n2" --repo "$R_"; rc=$?
   || no "N2 used: rc=$rc $(sed -n '/step memory/,/step handoff/p' "$T/plan")"
 
 LDIR=$(dirname "$LEDGER_REC")
-fresh_seat n5ok; mkdir -p "$S_/s/check-records/check-record-1.qargi-import.4242/x"; echo partial > "$S_/s/check-records/check-record-1.qargi-import.4242/x/HEAD"
+fresh_seat n5ok; mkdir -p "$S_/s/check-records/check-record-2.qargi-import.4242/x"; echo partial > "$S_/s/check-records/check-record-2.qargi-import.4242/x/HEAD"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/$LEDGER_REC.sig" "$S_/s/$LEDGER_REC.sig" && [ -f "$S_/s/$LDIR/0000.pending.json" ] \
-  && [ -f "$S_/s/$LDIR/0000.log" ] && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ -f "$S_/s/$LDIR/0000.pending.json" ] \
+  && [ -f "$S_/s/$LDIR/0000.log" ] && cmp -s "$A/s/check-records/check-record-2/HEAD" "$S_/s/check-records/check-record-2/HEAD" \
   && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
-  && grep -qxF "  ledger record ${LEDGER_REC#check-records/check-record-1/}: write" "$T/plan" \
-  && [ ! -e "$S_/s/check-records/check-record-1.qargi-import.4242" ] && grep -qxF "removed what a killed import left: $S_/s/check-records/check-record-1.qargi-import.4242" "$T/o" \
-  && grep -qF '  left out: state/check-records/check-record-1/aa/bb/0001.pass.json (outside the layout of the ledger' "$T/plan" && [ ! -e "$S_/s/check-records/check-record-1/aa" ] \
-  && ok "crafted (N5, M2): a ledger that verifies against the trust set comes in whole (records, signatures, log, HEAD), the staging directory a killed import left removed; a file outside its layout is left out" \
+  && grep -qxF "  ledger record ${LEDGER_REC#check-records/check-record-2/}: write" "$T/plan" \
+  && [ ! -e "$S_/s/check-records/check-record-2.qargi-import.4242" ] && grep -qxF "removed what a killed import left: $S_/s/check-records/check-record-2.qargi-import.4242" "$T/o" \
+  && grep -qF '  left out: state/check-records/check-record-2/aa/bb/0001.pass.json (outside the layout of the ledger' "$T/plan" && [ ! -e "$S_/s/check-records/check-record-2/aa" ] \
+  && ok "crafted (N5, M2): a ledger that verifies against the trust set comes in whole (records, log, HEAD), the staging directory a killed import left removed; a file outside its layout is left out" \
   || no "N5 ledger: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" -type f)"
 fresh_seat n5; copy_bundle
 add_entry records/features/app-bogus.json records state/features/app-bogus.json '{"record":1,"status":"active"}'
 add_entry "records/$LDIR/0002.pass.json" checks "state/$LDIR/0002.pass.json" "$(cat "$A/s/$LEDGER_REC")"
-add_entry "records/$LDIR/0002.pass.json.sig" checks "state/$LDIR/0002.pass.json.sig" "$(cat "$A/s/$LEDGER_REC.sig")"
 SIGNED=$(jq -cS -n --arg h "$(printf '1%.0s' {1..40})" '{schema: 1, kind: "qargi-history-entry", entry_kind: "review", id: "00000000000000d4", project: "app", time: "2026-01-02T03:04:05Z",
   run: "qargi.aaaaaa", slug: "signoff-f1", verdict: "accept", report_sha256: ("f" * 64), base: "feature/f1", base_sha: $h, role: "review", class: "read-only", profile: "advisor", runtime: "unknown", model: "unknown",
   vendor: null, tests_run: null, signoff: {head: $h, tree: $h, base: $h, ci_files: []}}')
@@ -504,12 +503,12 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && ok "crafted (N5): a marshal record that is none by the store's rules left out and named; one naming this seat's lead comes in without its lead and lease" \
   || no "N5 records: $(sed -n '/step records/,/step release/p' "$T/plan") $(cat "$S_/s/features/app-f1.json" 2>&1)"
 [ ! -e "$S_/s/check-records" ] \
-  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" \
-  && grep -qF "file(s): the record ${LDIR#check-records/check-record-1/}/0002.pass.json does not verify against CHECK_RECORD_TRUST: " "$T/plan" \
+  && grep -qF "  left out: state/check-records/check-record-2/ (the whole ledger of qargi gate, " "$T/plan" \
+  && grep -qF "file(s): the record ${LDIR#check-records/check-record-2/}/0002.pass.json does not verify against CHECK_RECORD_TRUST: " "$T/plan" \
   && grep -qF 'a ledger comes in whole or not at all: run qargi lead move-check before the move' "$T/plan" && grep -qF 'docs/flow/gate.md' "$T/plan" \
   && ! grep -qF "left out: state/$LDIR/0002" "$T/plan" && ! grep -q 'ledger record' "$T/plan" \
-  && jq -e '[.import.left_out[].what] | index("state/check-records/check-record-1/") != null' "$S_/s/lead-state/"import-*.json >/dev/null \
-  && ok "crafted (N5, M2): a ledger record that does not verify leaves the whole ledger out (records, signatures, logs and HEAD), in one line that points at move-check and the gate's docs" \
+  && jq -e '[.import.left_out[].what] | index("state/check-records/check-record-2/") != null' "$S_/s/lead-state/"import-*.json >/dev/null \
+  && ok "crafted (N5, M2): a ledger record that does not verify leaves the whole ledger out (records, logs and HEAD), in one line that points at move-check and the gate's docs" \
   || no "N5 ledger forged: $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
 [ "$(cat "$S_/s/history/app.jsonl")" = "$(printf '%s\n' "$H1" "$(hist 00000000000000c3 "release verify")" "$(jq -cS 'del(.signoff)' <<<"$SIGNED")")" ] \
   && grep -qF '  left out: state/history/app.jsonl line 5: the mark of a sign-off (' "$T/plan" \
@@ -519,16 +518,16 @@ CHECK_RECORD_TRUST=$T/trust QARGI_LEAD=alice imp SX "$T/cb" --repo "$R_"; rc=$?
   && ok "crafted (N5): history lines that are no entry of the kind, or of another project, left out and named in the plan and the record; the mark of a sign-off is taken off its entry" \
   || no "N5 history: $(cat "$S_/s/history/app.jsonl") $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 
-fresh_seat m2own; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
+fresh_seat m2own; mkdir -p "$S_/s/check-records/check-record-2"; echo 'mine' > "$S_/s/check-records/check-record-2/HEAD"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && [ "$(cat "$S_/s/check-records/check-record-1/HEAD")" = mine ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
-  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" && grep -qF "file(s): this seat holds a ledger of its own" "$T/plan" \
+[ "$rc" = 0 ] && [ "$(cat "$S_/s/check-records/check-record-2/HEAD")" = mine ] && [ ! -e "$S_/s/$LEDGER_REC" ] \
+  && grep -qF "  left out: state/check-records/check-record-2/ (the whole ledger of qargi gate, " "$T/plan" && grep -qF "file(s): this seat holds a ledger of its own" "$T/plan" \
   && ok "crafted (M2): a seat with a ledger of its own takes none of the bundle's, in one line of the plan" || no "M2 own ledger: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 
 fresh_seat l3log; copy_bundle; echo 'a forged line' >> "$T/cb/records/$LDIR/0000.log"; rehash "$T/cb"
 CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$S_/s/check-records" ] && grep -qF "/0000.log does not match the log field of its record 0001.pass.json (sha256 and length)" "$T/plan" \
-  && grep -qF "  left out: state/check-records/check-record-1/ (the whole ledger of qargi gate, " "$T/plan" \
+  && grep -qF "  left out: state/check-records/check-record-2/ (the whole ledger of qargi gate, " "$T/plan" \
   && ok "crafted (L3): a log that differs from its record's log field leaves the whole ledger out" || no "L3 changed log: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 fresh_seat l3log2; copy_bundle; add_entry "records/$LDIR/0001.log" checks "state/$LDIR/0001.log" 'no record names this log'; rehash "$T/cb"
 CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
@@ -537,32 +536,40 @@ CHECK_RECORD_TRUST=$T/trust imp SX "$T/cb" --repo "$R_"; rc=$?
 
 LD_REL=state/$LDIR
 stray_seat() { rm -rf "$1"; cp -a "$A/s" "$1"; }
+move_stops() {  # STATE WHAT NEXT: move-check names what stops the export
+  run SA env QARGI_STATE="$1" "$DA" lead move-check --project app --json; rc=$?
+  [ "$rc" = 1 ] && jq -e --arg w "$2" --arg n "$3" '.ok == false and (.lost | map(select(.kind == "ledger" and (.what | startswith($w)) and (.next | contains($n)))) | length == 1)' "$T/o" >/dev/null \
+    || no "move-check of a ledger that stops the export ($2): rc=$rc $(cat "$T/o" "$T/e")"
+}
 ledger_gone() {  # HOW PLACE WHY COMMAND...: the export of a seat whose ledger directory PLACE was replaced, by COMMAND
-  stray_seat "$T/s-gone"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
+  stray_seat "$T/s-gone"; mkdir -p "$T/s-gone/check-records/check-record-1"; mv "$T/s-gone/$2" "$T/gone.d"; "${@:4}" "$T/s-gone/$2"
   run SA env QARGI_STATE="$T/s-gone" "$DA" lead state export --out "$X/gone" --project app; rc=$?
-  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
-  run SA env QARGI_STATE="$T/s-gone" "$DA" lead move-check --project app --json; rc=$?
-  [ "$rc" = 1 ] && jq -e --arg w "state/$2 cannot be listed ($3)" '.lost | map(select(.kind == "ledger" and (.what | startswith($w)))) | length == 1' "$T/o" >/dev/null \
-    && ok "move-check names it too: the ledger at $2 is $1" || no "move-check of a ledger at $2 that is $1: rc=$rc $(cat "$T/o" "$T/e")"
+  [ "$rc" = 1 ] && grep -qF "state/$2 cannot be listed ($3)" "$T/e" && grep -qF 'Do not delete it: make it readable, or put the directory itself, with what it holds, in its place' "$T/e" && [ ! -e "$X/gone/manifest.json" ] && ok "export stops: the ledger at $2 is $1" || no "the ledger at $2 is $1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-gone" "state/$2 cannot be listed ($3)" 'Do not delete it: make it readable, or put the directory itself, with what it holds, in its place'
   rm -rf "$T/gone.d" "$X/gone" "$T/s-gone"
 }
-ledger_gone 'a link to a directory' "${LDIR%/*/*/*}" 'a link' ln -s "$T/gone.d"
-for d in check-records "${LDIR%/*/*/*/*}" "${LDIR%/*/*/*}" "$LDIR"; do
+for d in check-records "${LDIR%/*/*/*/*}" check-records/check-record-1; do
   ledger_gone 'a link to nothing' "$d" 'a link to nothing' ln -s nowhere
   [ "$(id -u)" = 0 ] || ledger_gone 'not listable' "$d" 'Permission denied' mkdir -m 000
 done
+for d in check-records "${LDIR%/*/*/*/*}" check-records/check-record-1; do ledger_gone 'a regular file' "$d" 'Not a directory' touch; done
+stray_seat "$T/s-head"; rm "$T/s-head/check-records/check-record-2/HEAD"
+run SA env QARGI_STATE="$T/s-head" "$DA" lead state export --out "$X/head" --project app; rc=$?
+[ "$rc" = 1 ] && grep -qF 'state/check-records/check-record-2/HEAD is missing beside the records' "$T/e" && grep -qF 'Bring it back from a copy of the ledger' "$T/e" && [ ! -e "$X/head/manifest.json" ] \
+  && ok "export stops: a ledger without its HEAD" || no "a ledger without its HEAD: rc=$rc $(cat "$T/e")"
+move_stops "$T/s-head" 'state/check-records/check-record-2/HEAD is missing beside the records' 'Bring it back from a copy of the ledger'
 stray_seat "$T/s-stray"; echo 'a killed run' > "$T/s-stray/$LDIR/0001.log"
 run SA env QARGI_STATE="$T/s-stray" "$DA" lead state export --out "$X/stray" --project app; rc=$?
 MS=$X/stray/manifest.json
 [ "$rc" = 0 ] && [ ! -e "$X/stray/records/$LDIR/0001.log" ] && [ -f "$X/stray/records/$LDIR/0000.log" ] \
   && jq -e --arg p "records/$LDIR/0001.log" '[.files[].path] | index($p) == null' "$MS" >/dev/null \
   && jq -e --arg w "$LD_REL/0001.log" '.left_out | map(select(.what == $w and (.why | test("no record names this log: no record 0002 follows its pending record")))) | length == 1' "$MS" >/dev/null \
-  && jq -e '.left_out | map(.what) | map(select(test("check-record-1/.*[.]log$"))) | length == 0' "$M" >/dev/null \
+  && jq -e '.left_out | map(.what) | map(select(test("check-record-2/.*[.]log$"))) | length == 0' "$M" >/dev/null \
   && ok "export (L1): the log of a run no record follows is left out and named, the other log kept; an export of the honest ledger names none" \
   || no "L1 export: rc=$rc $(jq -c '.left_out' "$MS" | head -c 600) $(find "$X/stray/records" -name '*.log')"
 fresh_seat l1imp; CHECK_RECORD_TRUST=$T/trust imp SX "$X/stray" --repo "$R_"; rc=$?
 [ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && [ -f "$S_/s/$LDIR/0000.log" ] && [ ! -e "$S_/s/$LDIR/0001.log" ] \
-  && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+  && cmp -s "$A/s/check-records/check-record-2/HEAD" "$S_/s/check-records/check-record-2/HEAD" \
   && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
   && ok "import (L1): the ledger of an export that left a stray log out comes in whole" || no "L1 import: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 run SA env QARGI_STATE="$T/s-stray" "$DA" lead move-check --project app --json
@@ -574,14 +581,98 @@ grep -qF "  - $LD_REL/0001.log: no record names this log: no record 0002 follows
   && ok "move-check (L1): the same line without --json" || no "L1 move-check text: $(grep -F .log "$T/o")"
 run SA "$DA" lead move-check --project app --json
 jq -e '.left_out | map(.what) | map(select(test("[.]log$"))) | length == 0' "$T/o" >/dev/null && ok "move-check (L1): an honest ledger lists no log" || no "L1 move-check honest: $(jq -c .left_out "$T/o" | head -c 400)"
-stray_seat "$T/s-stray2"; echo 'an aborted run' > "$T/s-stray2/$LDIR/0002.log"; echo '{"log":null}' > "$T/s-stray2/$LDIR/0003.aborted.json"
-echo 'a named log' > "$T/s-stray2/$LDIR/0004.log"; echo '{"log":{"sha256":"x","bytes":1}}' > "$T/s-stray2/$LDIR/0005.pass.json"
+stray_seat "$T/s-stray2"; echo 'an aborted run' > "$T/s-stray2/$LDIR/0002.log"; cp "$CRD/golden/check-record-2/fail/0001.aborted.json" "$T/s-stray2/$LDIR/0003.aborted.json"
+echo 'a named log' > "$T/s-stray2/$LDIR/0004.log"; cp "$A/s/$LEDGER_REC" "$T/s-stray2/$LDIR/0005.pass.json"
 run SA env QARGI_STATE="$T/s-stray2" "$DA" lead state export --out "$X/stray2" --project app; rc=$?
 MS=$X/stray2/manifest.json
 [ "$rc" = 0 ] && [ ! -e "$X/stray2/records/$LDIR/0002.log" ] && [ -f "$X/stray2/records/$LDIR/0004.log" ] \
   && jq -e --arg w "$LD_REL/0002.log" '.left_out | map(select(.what == $w and (.why | test("the record 0003 of its run has no log field")))) | length == 1' "$MS" >/dev/null \
   && jq -e --arg w "$LD_REL/0004.log" '.left_out | map(select(.what == $w)) | length == 0' "$MS" >/dev/null \
   && ok "export (L1): the log of a record with no log field is left out and named, a log a record names is kept" || no "L1 export 2: rc=$rc $(jq -c .left_out "$MS" | head -c 600)"
+
+# version 1 beside the ledger: qargi gate refuses a key by the name of such a file, so it goes along, also where the ledger itself cannot
+OLD=${LDIR/check-record-2/check-record-1}
+stray_seat "$T/s-old"; mkdir -p "$T/s-old/$OLD"; echo 'a fail of version 1' > "$T/s-old/$OLD/0001.fail.json"; echo sig > "$T/s-old/$OLD/0001.fail.json.sig"
+echo head > "$T/s-old/check-records/check-record-1/HEAD"; : > "$T/s-old/$OLD/lock"
+run SA env QARGI_STATE="$T/s-old" "$DA" lead state export --out "$X/old" --project app; rc=$?
+[ "$rc" = 0 ] && cmp -s "$T/s-old/$OLD/0001.fail.json" "$X/old/records/$OLD/0001.fail.json" && [ -f "$X/old/records/check-records/check-record-1/HEAD" ] && [ ! -e "$X/old/records/$OLD/lock" ] \
+  && ok "export: the files of version 1 go along, without the locks" || no "export of version 1: rc=$rc $(find "$X/old/records/check-records")"
+for t in "$T/trust" ""; do
+  fresh_seat "old${t:+t}"; CHECK_RECORD_TRUST=$t imp SX "$X/old" --repo "$R_"; rc=$?
+  [ "$rc" = 0 ] && cmp -s "$T/s-old/$OLD/0001.fail.json" "$S_/s/$OLD/0001.fail.json" && grep -qF '1 record(s) of version 1 are taken along, not verified' "$T/plan" \
+    && { if [ -n "$t" ]; then [ -f "$S_/s/$LEDGER_REC" ]; else [ ! -e "$S_/s/$LEDGER_REC" ]; fi; } \
+    && ok "import $([ -n "$t" ] && echo with || echo without) a trust set: the record of version 1 comes in, and the plan says that it is not verified" \
+    || no "import of version 1 (${t:-no trust}): rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+done
+SA "$DA" gate check --repo "$R" --ledger "$S_/s/check-records" --trust "$T/trust" --commit "$(git -C "$R" rev-parse feature/f1)" --checks "$T/gpass" > "$T/o" 2> "$T/e"; rc=$?
+[ "$rc" = 1 ] && grep -q '^check-record/2 refused ' "$T/o" && grep -qF "$OLD/0001.fail.json" "$T/e" && ok "and qargi gate refuses the key on the new seat" || no "gate after the import: rc=$rc $(cat "$T/o" "$T/e")"
+fresh_seat oldown; mkdir -p "$S_/s/$OLD"; echo mine > "$S_/s/$OLD/0001.fail.json"
+CHECK_RECORD_TRUST=$T/trust imp SX "$X/old" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$S_/s/$OLD/0001.fail.json")" = mine ] && [ -f "$S_/s/$OLD/0001.fail.json.sig" ] && ok "import: a file of version 1 that this seat has stays as it is, and the others come in beside it" \
+  || no "import beside version 1: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
+
+fresh_seat oldelse; mkdir -p "$T/elsewhere"
+GATE_LEDGER=$T/elsewhere imp SX "$X/old" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$OLD/0001.fail.json" ] && grep -qF "GATE_LEDGER names ($T/elsewhere): copy check-record-1 there before the next gate run" "$T/plan" && ! grep -qF 'refuses the keys they stand under' "$T/plan" \
+  && ok "import with a GATE_LEDGER elsewhere: the plan says where version 1 has to be copied" || no "version 1 and GATE_LEDGER: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+OLDX=$(dirname "$(dirname "$OLD")")/another-digest/$(basename "$OLD")
+stray_seat "$T/s-oldx"; mkdir -p "$T/s-oldx/$OLDX"; echo 'a fail of version 1' > "$T/s-oldx/$OLDX/0001.fail.json"
+run SA env QARGI_STATE="$T/s-oldx" "$DA" lead state export --out "$X/oldx" --project app
+fresh_seat oldx; CHECK_RECORD_TRUST=$T/trust imp SX "$X/oldx" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$OLDX/0001.fail.json" ] && ok "import: a file of version 1 under any name of a digest comes in, as the gate counts it" || no "version 1, another digest: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+
+hid=$(dirname "$OLD")/.hid
+stray_seat "$T/s-hid"; mkdir -p "$T/s-hid/$hid"; echo 'a fail of version 1' > "$T/s-hid/$hid/0001.fail.json"; : > "$T/s-hid/$hid/.part"
+run SA env QARGI_STATE="$T/s-hid" "$DA" lead state export --out "$X/hid" --project app
+fresh_seat hid; CHECK_RECORD_TRUST=$T/trust imp SX "$X/hid" --repo "$R_"; rc=$?
+[ "$rc" = 0 ] && [ -f "$S_/s/$hid/0001.fail.json" ] && [ ! -e "$X/hid/records/$hid/.part" ] && ok "a record of version 1 under an env whose name starts with a dot goes along" \
+  || no "version 1, a dot env: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(cat "$T/e")"
+old_stops() {  # WHAT NAMED WHY SCRIPT: SCRIPT runs in a seat's state with $o, the key directory of a record of version 1, and $v, that of one of version 2, and the export stops there
+  stray_seat "$T/s-stop"; mkdir -p "$T/s-stop/$OLD"; echo 'a fail of version 1' > "$T/s-stop/$OLD/0001.fail.json"
+  (cd "$T/s-stop" && o=$OLD v=$LDIR bash -c "$4") || no "(setup) $1"
+  run SA env QARGI_STATE="$T/s-stop" "$DA" lead state export --out "$X/stop" --project app; rc=$?
+  [ "$rc" = 1 ] && grep -qF "state/$2 $3" "$T/e" && grep -qF 'Do not delete a record: make it readable, or put the file or directory itself in the place of the link. What is no record can be moved away' "$T/e" && [ ! -e "$X/stop/manifest.json" ] && ok "export stops: $1" || no "$1: rc=$rc $(cat "$T/e")"
+  move_stops "$T/s-stop" "state/$2 $3" 'Do not delete a record'
+  chmod -R u+rwx "$T/s-stop"; rm -rf "$X/stop"
+}
+d1=$(dirname "$OLD")
+if [ "$(id -u)" != 0 ]; then
+  old_stops "a directory of version 1 that cannot be listed" "$d1" 'cannot be listed (Permission denied)' 'chmod 000 "${o%/*}"'
+  old_stops "a record of version 1 that cannot be read" "$OLD/0001.fail.json" 'cannot go along (cannot be read (Permission denied))' 'chmod 000 "$o/0001.fail.json"'
+fi
+old_stops "a record of version 1 that is a link" "$OLD/0001.fail.json" 'is a symbolic link' 'mv "$o/0001.fail.json" real; ln -s "$PWD/real" "$o/0001.fail.json"'
+old_stops "a directory of version 1 that is a link" "$d1-l" 'is a symbolic link' 'ln -s "$PWD/${o%/*}" "${o%/*}-l"'
+old_stops "a directory of version 1 that is a link to nothing" "$d1-l" 'is a symbolic link' 'ln -s nowhere "${o%/*}-l"'
+old_stops "a ledger of version 1 that is a link" check-records/check-record-1 'is a symbolic link' 'mv check-records/check-record-1 real; ln -s ../real check-records/check-record-1'
+old_stops "a record of version 1 that is too large" "$OLD/0001.fail.json" 'cannot go along (larger than 67108864 bytes)' 'truncate -s 67108865 "$o/0001.fail.json"'
+old_stops "a directory with the name of a record of version 1" "$OLD/0002.pass.json" 'is not a regular file' 'mkdir "$o/0002.pass.json"'
+old_stops "a place of version 1 that no bundle takes" "$d1\\x/none/0001.fail.json" 'cannot go along (no bundle takes this name)' 'mkdir -p "${o%/*}\\x/none"; cp "$o/0001.fail.json" "${o%/*}\\x/none/"'
+
+# in both ledgers, at each level: a link or a directory that cannot be listed could hide a fail
+for l in "$LDIR" "$OLD"; do
+  for at in tree base digest env; do
+    v=$l; case $at in tree) v=${v%/*/*/*};; base) v=${v%/*/*};; digest) v=${v%/*};; esac
+    w="the $at directory of ${l:14:14}"
+    old_stops "$w is a link" "$v" 'is a symbolic link' "mv '$v' real; ln -s \"\$PWD/real\" '$v'"
+    old_stops "$w is a link to nothing" "$v" 'is a symbolic link' "mv '$v' real; ln -s nowhere '$v'"
+    old_stops "a link to nothing beside $w" "$v-l" 'is a symbolic link' "ln -s nowhere '$v-l'"
+    [ "$(id -u)" = 0 ] || old_stops "$w cannot be listed" "$v" 'cannot be listed (Permission denied)' "chmod 000 '$v'"
+  done
+done
+for e in .hid lock append.lock; do old_stops "a link to nothing in the place of the env $e" "${LDIR%/*}/$e" 'is a symbolic link' "ln -s nowhere '${LDIR%/*}/$e'"; done
+old_stops "the ledger is a link" "${LDIR%/*/*/*/*}" 'is a symbolic link' 'mv check-records/check-record-2 real; ln -s ../real check-records/check-record-2'
+for f in "$LEDGER_REC" check-records/check-record-2/HEAD; do
+  old_stops "${f##*/} is a link" "$f" 'is a symbolic link' "mv '$f' real; ln -s \"\$PWD/real\" '$f'"
+  old_stops "${f##*/} is a link to nothing" "$f" 'is a symbolic link' "ln -sf nowhere '$f'"
+  [ "$(id -u)" = 0 ] || old_stops "${f##*/} cannot be read" "$f" 'cannot go along (cannot be read (Permission denied))' "chmod 000 '$f'"
+done
+old_stops "a directory with the name of a record" "$LDIR/0002.pass.json" 'is not a regular file' 'mkdir "$v/0002.pass.json"'
+stray_seat "$T/s-dot"; ln -s me@host.1:1 "$T/s-dot/check-records/check-record-2/.#HEAD"; ln -s nowhere "$T/s-dot/$LDIR/notes"
+cp -a "$T/s-dot/$LDIR" "$T/s-dot/${LDIR%/*}/.hid"; echo 'a killed run' > "$T/s-dot/${LDIR%/*}/.hid/0001.log"
+run SA env QARGI_STATE="$T/s-dot" "$DA" lead state export --out "$X/dot" --project app; rc=$?
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$X/dot/records/${LDIR%/*}/.hid/${LEDGER_REC##*/}" && [ ! -e "$X/dot/records/${LDIR%/*}/.hid/0001.log" ] \
+  && jq -e --arg w "$LD_REL/notes" '.left_out | map(select(.what == $w)) | length == 1' "$X/dot/manifest.json" >/dev/null \
+  && ok "export: records under an env whose name starts with a dot go along; an editor's lock link and a link that is no record stop nothing" || no "a dot env: rc=$rc $(cat "$T/e")"
 
 mkdir -p "$T/audit"
 l2=$(python3 -I - "$TOOL/lib" "$A/s/check-records" "$T/audit" 2>&1 <<'EOF'
@@ -590,7 +681,7 @@ sys.path.insert(0, sys.argv[1])
 import check_record as CR
 import lead_state as L
 src, work = sys.argv[2:4]
-base = os.path.join(src, "check-record-1")
+base = os.path.join(src, "check-record-2")
 good = {}
 for d, _, names in os.walk(base):
     rel = os.path.relpath(d, base)
@@ -610,9 +701,9 @@ scen = {
 }
 def disk(files):
     d = tempfile.mkdtemp(dir=work)
-    os.makedirs(os.path.join(d, "check-record-1"))
+    os.makedirs(os.path.join(d, "check-record-2"))
     for rel, b in files.items():
-        p = os.path.join(d, "check-record-1", rel)
+        p = os.path.join(d, "check-record-2", rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "wb") as f:
             f.write(b)
@@ -643,25 +734,25 @@ EOF
 [ "$l2" = "same 13" ] && ! grep -qE 'mkdtemp|tempfile' "$TOOL/lib/lead_state.py" \
   && ok "import (L2): the audit of the ledger's chain is made in memory and finds what the gate's audit finds on 13 ledgers (sound, HEAD wrong or missing, a record gone, twice or unreadable)" || no "L2 audit: [$l2]"
 
-fresh_seat l4lock; mkdir -p "$S_/s/$LDIR"; : > "$S_/s/check-records/check-record-1/append.lock"; : > "$S_/s/$LDIR/lock"
+fresh_seat l4lock; mkdir -p "$S_/s/$LDIR"; : > "$S_/s/check-records/check-record-2/append.lock"; : > "$S_/s/$LDIR/lock"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/check-records/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
-  && [ ! -e "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/lock" ] \
+[ "$rc" = 0 ] && cmp -s "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC" && cmp -s "$A/s/check-records/check-record-2/HEAD" "$S_/s/check-records/check-record-2/HEAD" \
+  && [ ! -e "$S_/s/check-records/check-record-2/append.lock" ] && [ ! -e "$S_/s/$LDIR/lock" ] \
   && grep -qF '  ledger: 2 record(s) of 1 key director(ies) verified against CHECK_RECORD_TRUST, its chain and HEAD checked: the whole ledger comes in' "$T/plan" \
   && ok "import (L4): a ledger directory that holds locks only is no ledger: the bundle's comes in whole and the locks are gone" \
   || no "L4 locks only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan") $(find "$S_/s/check-records" 2>&1 | head)"
-fresh_seat l4rec; mkdir -p "$S_/s/$LDIR"; cp "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC"; : > "$S_/s/check-records/check-record-1/append.lock"; echo x > "$S_/s/$LDIR/notes"
+fresh_seat l4rec; mkdir -p "$S_/s/$LDIR"; cp "$A/s/$LEDGER_REC" "$S_/s/$LEDGER_REC"; : > "$S_/s/check-records/check-record-2/append.lock"; echo x > "$S_/s/$LDIR/notes"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && grep -qF "file(s): this seat holds a ledger of its own ($S_/s/check-records/check-record-1: 1 record(s), 1 other file(s))" "$T/plan" \
-  && [ -f "$S_/s/check-records/check-record-1/append.lock" ] && [ ! -e "$S_/s/$LDIR/0000.log" ] \
+[ "$rc" = 0 ] && grep -qF "file(s): this seat holds a ledger of its own ($S_/s/check-records/check-record-2: 1 record(s), 1 other file(s))" "$T/plan" \
+  && [ -f "$S_/s/check-records/check-record-2/append.lock" ] && [ ! -e "$S_/s/$LDIR/0000.log" ] \
   && ok "import (L4): a seat that holds a record says so (its directory, the records, the other files; a lock is not counted) and takes none of the bundle's" \
   || no "L4 a record: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
-fresh_seat l4head; mkdir -p "$S_/s/check-records/check-record-1"; echo 'mine' > "$S_/s/check-records/check-record-1/HEAD"
+fresh_seat l4head; mkdir -p "$S_/s/check-records/check-record-2"; echo 'mine' > "$S_/s/check-records/check-record-2/HEAD"
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
-[ "$rc" = 0 ] && grep -qF "this seat holds a ledger of its own ($S_/s/check-records/check-record-1: no record, HEAD)" "$T/plan" \
+[ "$rc" = 0 ] && grep -qF "this seat holds a ledger of its own ($S_/s/check-records/check-record-2: no record, HEAD)" "$T/plan" \
   && ok "import (L4): a seat that holds a HEAD and no record says so" || no "L4 HEAD only: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"
 
-fresh_seat l7held; mkdir -p "$S_/s/$LDIR"; L7LOCK=$S_/s/check-records/check-record-1/append.lock; : > "$L7LOCK"; : > "$S_/s/$LDIR/lock"
+fresh_seat l7held; mkdir -p "$S_/s/$LDIR"; L7LOCK=$S_/s/check-records/check-record-2/append.lock; : > "$L7LOCK"; : > "$S_/s/$LDIR/lock"
 hold_lock "$L7LOCK" || { no "L7: could not hold the ledger lock"; exit 1; }
 CHECK_RECORD_TRUST=$T/trust imp SX "$X/b1" --repo "$R_"; rc=$?
 release_lock
@@ -740,7 +831,7 @@ import json, os, shutil, sys
 d, src = sys.argv[1], sys.argv[2]
 m = json.load(open(os.path.join(d, "manifest.json")))
 m["files"] = [f for f in m["files"] if not f["path"].startswith("records/check-records/")]
-for r, _, ns in os.walk(os.path.join(src, "check-record-1")):
+for r, _, ns in os.walk(os.path.join(src, "check-record-2")):
     for n in ns:
         if n in ("lock", "append.lock"):
             continue
@@ -766,8 +857,8 @@ gate_ledger "$HELD" "$T/l-held"; gate_ledger "$BROUGHT" "$T/l-brought"
 SA "$DA" lead state export --out "$X/b3" --project app >"$T/o" 2>&1 || no "setup: export b3: $(tail -3 "$T/o")"
 fresh_seat m2held; rm -rf "$T/cb"; cp -a "$X/b3" "$T/cb"; set_ledger "$T/cb" "$T/l-held"
 imp SX "$T/cb" --repo "$R_"; rc=$?
-HREC=$(cd "$T/l-held" && find check-record-1 -name '0001.pass.json')
-[ "$rc" = 0 ] && [ -n "$HREC" ] && cmp -s "$T/l-held/$HREC" "$S_/s/check-records/$HREC" && cmp -s "$T/l-held/check-record-1/HEAD" "$S_/s/check-records/check-record-1/HEAD" \
+HREC=$(cd "$T/l-held" && find check-record-2 -name '0001.pass.json')
+[ "$rc" = 0 ] && [ -n "$HREC" ] && cmp -s "$T/l-held/$HREC" "$S_/s/check-records/$HREC" && cmp -s "$T/l-held/check-record-2/HEAD" "$S_/s/check-records/check-record-2/HEAD" \
   && grep -qF "verified against the trust set of each key's base commit, its chain and HEAD checked: the whole ledger comes in" "$T/plan" \
   && ok "crafted (M2): a ledger whose base commit this repository held before the fetch comes in whole, verified against that commit's trust set" \
   || no "M2 held base: rc=$rc $(sed -n '/step checks/,/step memory/p' "$T/plan")"

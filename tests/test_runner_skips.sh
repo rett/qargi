@@ -144,6 +144,6 @@ hook() { # FILE ARGS...: the report in $rep, the log in $T/log
 hook test_help.py Shells.test_zsh Shells.test_fish Render.test_man_page_is_current Render.test_man_page_lints
 grep -qxF "__main__.Render.test_man_page_lints${TAB}groff is not installed" "$rep" && ok "without groff the check of the manual page is reported as skipped" || no "groff: $(cat "$rep")"
 hook test_ci.py Lint
-hook test_check_record_verifier.py Pure
+hook test_check_record_verifier.py Golden
 
 exit $fail

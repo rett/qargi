@@ -9,15 +9,15 @@ g_run() {
   printf '%s\n' "$@" > "$CHECKS"
   D=$(digest "$CHECKS") || fail "digest.py failed on the checks file"
   K=$(keydir "$TREE_S1" "$B0" "$D" none)
-  KR=${K#"$L/check-record-1/"}
+  KR=${K#"$L/check-record-2/"}
   gate run --commit "$S1" --checks "$CHECKS" --sandbox none
 }
-g_jeq() { expect_eq "$(jget "$1" "$2")" "$3" "$(basename "$1") $2"; }
+g_jeq() { expect_eq "$(rget "$1" "$2")" "$3" "$(basename "$1") $2"; }
 g_repo_changed() {
   expect_status 1 fail
-  expect_eq "$(ledger_files | grep -v '\.sig$')" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.fail.json")" "the records in the ledger"
+  expect_eq "$(ledger_files)" "$(printf '%s\n' "$KR/0000.pending.json" "$KR/0001.fail.json")" "the records in the ledger"
   g_jeq "$K/0001.fail.json" /result fail
-  g_jeq "$K/0001.fail.json" /failed_step a
+  g_jeq "$K/0001.fail.json" /failedStep a
   g_jeq "$K/0001.fail.json" /reason repo-changed
 }
 
@@ -98,8 +98,8 @@ fx_G13() {
   cr_git -C "$REPO" update-ref refs/heads/main "$B0" || fail "cannot move main in the real repository"
   gate_wait run1
   expect_status 0 pass
-  expect_eq "$(ledger_files | grep -v '\.sig$')" "$(printf '%s\n' "${K#"$L/check-record-1/"}/0000.pending.json" "${K#"$L/check-record-1/"}/0001.pass.json")" "the records in the ledger"
+  expect_eq "$(ledger_files)" "$(printf '%s\n' "${K#"$L/check-record-2/"}/0000.pending.json" "${K#"$L/check-record-2/"}/0001.pass.json")" "the records in the ledger"
   g_jeq "$K/0001.pass.json" /result pass
   g_jeq "$K/0001.pass.json" /reason null
-  g_jeq "$K/0001.pass.json" /failed_step null
+  g_jeq "$K/0001.pass.json" /failedStep null
 }

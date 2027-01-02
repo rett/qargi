@@ -915,7 +915,7 @@ def forbidden(ctx, sysroot="/", *, login_config_dirs=None):
         ("cloud-keys", "cloud-key", "no login or key of a cloud service is readable", logins, [],
          "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested", no_logins),
         ("trusted-signing-keys", "signing-key",
-         "no private key is readable whose public half a trust set of the authority side lists (the check-record/1 signing key whose principal is in "
+         "no private key is readable whose public half a trust set of the authority side lists (the check-record/2 signing key whose principal is in "
          ".check-record/allowed_signers of the repository, a key of the owner signers file, the broker's), no marshal key is readable, and a grantee "
          "key lies below the state root", [], [],
          "each private key the lead can read below its ssh directory, the credentials of its state and its configuration and CHECK_RECORD_KEY is compared, "

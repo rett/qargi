@@ -233,7 +233,8 @@
 74 bash tests/test_finish_request_words.sh
 1 python3 tests/test_finish_request.py
 2 python3 tests/test_owner_first.py
-17 bash tests/test_gate.sh
+56 bash tests/test_gate.sh
+1 bash tests/test_golden_statement.sh
 5 bash tests/test_example_record.sh
 2 python3 tests/test_start_pages.py
 18 python3 tests/test_sign_check.py

@@ -1,1 +1,1 @@
-example-signer namespaces="check-record/1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOj49WCLskhpweuJQNQ7wxkCFMW173RJEGsjnmVDctIC
+example-signer namespaces="check-record/2" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMvG6HFBOgXHWrtEpO87ZpUQDpmBBJa/9g5aKn+4bAgO

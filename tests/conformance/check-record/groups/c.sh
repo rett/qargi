@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group C of the check-record/1 conformance suite: the checks file (spec 4). Every refusal is exit 2 (spec 4.1, 13), no status line, nothing in the ledger.
+# Group C of the check-record/2 conformance suite: the checks file (spec 4). Every refusal is exit 2 (spec 4.1, 13), no status line, nothing in the ledger.
 
 # run S1 with FILE and require the refusal; LABEL names the case
 c_try() {
@@ -20,7 +20,7 @@ c_refuse() {
 # the record files of a key with a pending and a pass record, as ledger_files prints them
 c_files() {
   local k=$1/$2/$3/$4
-  printf '%s\n' "$k/0000.pending.json" "$k/0000.pending.json.sig" "$k/0001.pass.json" "$k/0001.pass.json.sig"
+  printf '%s\n' "$k/0000.pending.json" "$k/0001.pass.json"
 }
 # run S1 passes and writes both records; a following check gives the same pass
 c_accept() {
@@ -205,9 +205,9 @@ fx_C25() {
   gate_wait run
   expect_status 0 pass
   expect_eq "$ST_DIGEST" "$dig" "the digest is that of the original file"
-  expect_eq "$(jget "$k/0001.pass.json" /checks/file_sha256)" "$want" "/checks/file_sha256"
-  expect_eq "$(jget "$k/0001.pass.json" /steps/1/command)" true "step b is the command that was hashed"
-  expect_eq "$(jget "$k/0001.pass.json" /steps/1/result)" pass "step b ran true"
+  expect_eq "$(rget "$k/0001.pass.json" /checks/fileSha256)" "$want" "/checks/fileSha256"
+  expect_eq "$(rget "$k/0001.pass.json" /steps/1/command)" true "step b is the command that was hashed"
+  expect_eq "$(rget "$k/0001.pass.json" /steps/1/result)" pass "step b ran true"
   gate check --commit "$S1" --checks "$W/original"
   expect_status 0 pass
   gate check --commit "$S1" --checks "$CHECKS"

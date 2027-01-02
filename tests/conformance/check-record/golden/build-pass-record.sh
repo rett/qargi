@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# bash golden/build-pass-record.sh > golden/pass-record.json, the golden file of fixture D10. It never reads a record that an implementation wrote.
-# What varies from run to run has fixed values here (times, seconds, tool, host, log, prev, ledger_prev, tree_prev, run_id); D10 replaces the same fields.
+# bash golden/build-pass-record.sh > golden/pass-record.json, the statement that fixture D10 compares with. It never reads a record that an implementation wrote.
+# What varies from run to run has fixed values here (times, seconds, tool, host, log, prev, ledgerPrev, treePrev, runId); D10 replaces the same fields.
 set -eu
 CR_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export CR_DIR
@@ -20,20 +20,19 @@ import sys
 base, commit, tree, digest, checks_sha, sandbox_sha, principal = sys.argv[1:8]
 zero64 = "0" * 64
 stamp = "2026-01-01T00:00:00Z"
-record = {
-    "schema": "check-record/1",
+predicate = {
     "seq": 1,
     "prev": zero64,
-    "ledger_seq": 1,
-    "ledger_prev": zero64,
-    "tree_prev": zero64,
-    "run_id": "0" * 32,
+    "ledgerSeq": 1,
+    "ledgerPrev": zero64,
+    "treePrev": zero64,
+    "runId": "0" * 32,
     "result": "pass",
-    "key": {"tree": tree, "base": base, "checks_digest": digest, "env": "none"},
-    "subject": {"commit": commit, "parents": [base], "object_format": "sha1"},
-    "checks": {"file_sha256": checks_sha, "pins": [], "ignored_paths": []},
+    "key": {"tree": tree, "base": base, "checksDigest": digest, "env": "none"},
+    "parents": [base],
+    "checks": {"fileSha256": checks_sha, "pins": [], "ignoredPaths": []},
     "steps": [{"name": "a", "command": "true", "result": "pass", "exit": 0, "seconds": 0, "reason": None}],
-    "failed_step": None,
+    "failedStep": None,
     "reason": None,
     "ignored": [],
     "runner": {
@@ -43,9 +42,15 @@ record = {
         "signer": principal,
         "tool": "fixture/0",
     },
-    "started": stamp,
-    "ended": stamp,
+    "startedAt": stamp,
+    "endedAt": stamp,
     "log": {"sha256": zero64, "bytes": 0},
 }
-sys.stdout.write(json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
+statement = {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [{"digest": {"gitCommit": commit}}],
+    "predicateType": "https://qargi.rettware.com/check-record/v2",
+    "predicate": predicate,
+}
+sys.stdout.write(json.dumps(statement, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
 PY

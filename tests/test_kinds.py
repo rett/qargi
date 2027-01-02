@@ -207,7 +207,7 @@ FORBIDDEN = [
     {"id": "cloud-keys", "class": "cloud-key", "description": "no login or key of a cloud service is readable", "paths": ["/srv/lead/home/.config/anthropic"], "env": [], "qualification": "R101 check 3",
      "check": "the directory of the cloud client's profiles and logins cannot be read; the runtime's own model credential is the runtime's entry and is not tested"},
     {"id": "trusted-signing-keys", "class": "signing-key",
-     "description": "no private key is readable whose public half a trust set of the authority side lists: the check-record/1 signing key whose principal is in .check-record/allowed_signers of the repository, a key of the owner signers file, the broker's",
+     "description": "no private key is readable whose public half a trust set of the authority side lists: the check-record/2 signing key whose principal is in .check-record/allowed_signers of the repository, a key of the owner signers file, the broker's",
      "paths": [], "env": [], "qualification": "R101 check 4",
      "check": "each private key the lead can read is compared with the principals of .check-record/allowed_signers, the owner signers file and the signers line of the projection, and none is there"},
     {"id": "owner-signers-writable", "class": "signers-file", "description": "the owner signers file is readable and no one the lead can act as can rewrite it", "paths": ["/etc/qargi/owner_signers"], "env": [],

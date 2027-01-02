@@ -85,7 +85,7 @@ what you saw
   ~/.cache/qargi-try/1/log)
 
 next
-  check that record without qargi     qargi try --verify-lines   prints the three commands
+  check that record without qargi     qargi try --verify-lines   prints the five commands
   use qargi on your own repository    cd your-repository && qargi setup
   remove everything this made         qargi try --clean
 ```
@@ -156,7 +156,7 @@ way on is a change to the files, which makes a new tree.
 ## 7. Next
 
 - [Your own repository](own-repository.md): set up qargi for your code with `qargi setup`.
-- [Check a record without qargi](check-a-record.md). `qargi try --verify-lines` prints the three commands for the record
+- [Check a record without qargi](check-a-record.md). `qargi try --verify-lines` prints the five commands for the record
   you just made.
 - `qargi help` shows the commands to start with, on one screen. `qargi help all` lists every command.
 - `qargi try --clean` removes what `qargi try` made.

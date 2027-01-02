@@ -296,7 +296,7 @@ class Try:
             public = " ".join(f.read().split()[:2])
         for name, text in prepared["files"].items():
             self.write("repo/" + name, text)
-        self.write("repo/.check-record/allowed_signers", '%s namespaces="check-record/1" %s\n' % (SIGNER, public))
+        self.write("repo/.check-record/allowed_signers", '%s namespaces="check-record/2" %s\n' % (SIGNER, public))
         self.write("repo/.check-record/sandbox_profiles", "default %s\n" % hashlib.sha256(GS.DEFAULT_BYTES).hexdigest())
         self.write("repo/.check-record/envs", "none\n")
         self.write("checks.txt", "test %s\n" % CHECK)
@@ -348,16 +348,14 @@ class Try:
         self.run("gate-merge", "qargi gate merge --repo {repo} --into main --from {branch} --checks {checks} --key {key} --ledger {records} -- {merger} {repo} {base} {commit}",
                  branch=branch, checks=self.path("checks.txt"), records=self.path("records"), merger=os.path.join(PREPARED, "merge.sh"),
                  base="{expect-base}", commit="{expect-commit}")
-        answer = re.search(r"^check-record/1 (\S+) tree=(\S+)[^\n]*\s*\Z", self.last[1], re.M)
+        answer = re.search(r"^check-record/2 (\S+) tree=(\S+)[^\n]*\s*\Z", self.last[1], re.M)
         if not answer:
             self.unexpected("the last line is no result of the gate")
         word, tree = answer.groups()
         if word != "merged":
             self.unexpected("the gate answered %s" % word)
         with self.reading("the signed record"):
-            record = self.record(tree, "pass")
-            with open(record, encoding="utf-8") as f:
-                tested = json.load(f)["subject"]["commit"]
+            record, tested = self.record(tree, "pass")
         if self.git("rev-parse", "main") != tested:
             self.unexpected("main is not the commit that was tested")
         row("and once more on the exact tree of the merge, signed", "pass")
@@ -365,13 +363,16 @@ class Try:
         row("the signed record", self.place.show(record))
 
     def record(self, tree, word):
+        """-> (the path of the one record of TREE with the result WORD, the commit that it names)."""
+        import check_record as CR
         found = []
         for d, _, files in os.walk(self.path("records")):
             for name in files:
                 if name.endswith(".%s.json" % word):
-                    with open(os.path.join(d, name), encoding="utf-8") as f:
-                        if json.load(f)["key"]["tree"] == tree:
-                            found.append(os.path.join(d, name))
+                    with open(os.path.join(d, name), "rb") as f:
+                        record = CR.read_record(f.read()).obj
+                    if record["key"]["tree"] == tree:
+                        found.append((os.path.join(d, name), record["subject"]["commit"]))
         if len(found) != 1:
             self.unexpected("%d signed records of this result, not one" % len(found))
         return found[0]
@@ -415,7 +416,7 @@ what you saw
   %s/log)
 
 next
-  check that record without qargi     qargi try --verify-lines   prints the three commands
+  check that record without qargi     qargi try --verify-lines   prints the five commands
   use qargi on your own repository    cd your-repository && qargi setup
   remove everything this made         qargi try --clean""" % (count, where))
     return 0
@@ -459,7 +460,10 @@ def verify_lines(place):
     say("# The program of the last line reads the accepted signers from the project itself (repo/.check-record), since no --trust DIR names other lists.")
     say("# qargi try made that project and its key, so the check shows that the record fits together, not that somebody you trust signed it.")
     say("cd %s" % shell_path(place, d))
-    say("ssh-keygen -Y verify -f repo/.check-record/allowed_signers -I %s -n check-record/1 -s %s.sig < %s" % (SIGNER, record, record))
+    say("jq -j '.payload | @base64d' %s > record.body" % record)
+    say("jq -j '.signatures[0].sig | @base64d' %s > record.sig" % record)
+    say("""{ printf 'DSSEv1 28 application/vnd.in-toto+json %%d ' "$(wc -c < record.body)"; cat record.body; } | """
+        "ssh-keygen -Y verify -f repo/.check-record/allowed_signers -I %s -n check-record/2 -s record.sig" % SIGNER)
     say("python3 -I %s key %s --repo repo --checks checks.txt" % (shell_path(place, VERIFIER), shlex.quote(os.path.dirname(records[0]))))
     return 0
 

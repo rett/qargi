@@ -934,7 +934,7 @@ push request (R105) and reads its result (R106) instead:
 | `feature start`, `merge`, `sync` | the feature branch, when `branches.push_features` says so | a request with no authority; the verb does not wait |
 | `feature finish` | develop, atomic, then the deletion of the feature branch at the remote | one request with both updates and a grant in place of the owner's words; the verb waits (R107). Until grants exist the relay refuses it, and the owner runs `qargi host feature finish` (R108) |
 | `push request REF` | none: the verb is new, in place of a push made by hand and then recorded with `ref note` | a request for REF; the verb waits (R107) |
-| `gate run` and `gate merge` with `--remote` | `refs/check-record/1/TREE`, a fast-forward | no push by a lead: the authority side pushes the records of its own gate (R108) |
+| `gate run` and `gate merge` with `--remote` | `refs/check-record/2/TREE`, a fast-forward | no push by a lead: the authority side pushes the records of its own gate (R108) |
 | `marshal claim`, `take`, `release` | the records of the shared backend | none: refused `seated-project` (R27), and the backend is off (R74) |
 | `marshal takeover`, `forget`, `resign`, `key`, `signers`; `branch prune --remote`; `release push`, `finish`, `site`, `publish` and a hotfix | the shared records, deletions at the remote, the release branch, master, the tag, the site branch, the hosting release | the owner's, through `qargi host` (R33), with the owner's own credential outside every sandbox; never a request |
 
@@ -1326,9 +1326,9 @@ sandbox acts on its signature alone. So:
   either: its signature is lead-stated.
 - A marshal key is never present. It has no use on a seated project: the seat says who leads
   (R71), no marshal record is shared (R74), and `marshal key` is class `owner` there (R27). And
-  the gate signs its records with the same key in the namespace `check-record/1`, which the next
+  the gate signs its records with the same key in the namespace `check-record/2`, which the next
   item bars.
-- A key of the namespace `check-record/1` whose principal `.check-record/allowed_signers` lists is
+- A key of the namespace `check-record/2` whose principal `.check-record/allowed_signers` lists is
   never present. A verifier accepts a `pass` signed by any principal of that file, so a lead that
   held such a key could sign a pass for any tree without running a step, and a relay that checks
   the record (R108) would take it: a push credential by another road. A gate that a lead runs for itself is a rehearsal,
@@ -1420,7 +1420,7 @@ establish that the relay attempted a push.
    whose first parent is the old tip of develop. It requires a grant and computes the operation
    digest itself from `updates`. An update that merely descends from the old tip is refused.
    Only the request that merges a feature branch into develop may delete that branch. Only the
-   authority side's own gate (step 6) may fast-forward `refs/check-record/1/*`. The relay refuses
+   authority side's own gate (step 6) may fast-forward `refs/check-record/2/*`. The relay refuses
    every other update, including master, every tag and `refs/qargi/*` (R27, R74). It checks
    ancestry and merge shape once it has the objects from step 3.
 3. Objects. The relay fills the mirror by fetching exactly the object ids of `new` from the lead's
@@ -1441,7 +1441,7 @@ establish that the relay attempted a push.
 6. Gate. Feature and agent branches need no gate record. Develop needs a `pass` for the exact
    tree, which the relay looks up by its key (tree, base, checks digest, env) and never takes
    from the request. The record must come from a run of the gate on the authority side,
-   under the gate's own sandbox profile, as a dedicated gate user whose `check-record/1`
+   under the gate's own sandbox profile, as a dedicated gate user whose `check-record/2`
    key `.check-record/allowed_signers` lists and no sandbox holds (R101).
 7. Grant. The relay reads the grant records that `authority` names from a place that the authority
    side holds, where the owner imported them, never from the request. It verifies their chain
@@ -1468,7 +1468,7 @@ the result, still under the lock. If the relay crashes between the two writes, t
 re-publishes the kept final state and never returns to step 1.
 
 Three points of this policy differ from what qargi does on an unseated project. `refs/qargi/*` has
-nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/1/*` is in
+nothing to push on a seated project, so it is refused, not allowed. `refs/check-record/2/*` is in
 the policy: it is the one ref of records that is pushed, and the authority side pushes it for its
 own gate. Marshal records signed by the broker's key are not R47: the broker signs the namespaces
 `qargi-handoff` and `qargi-host`, and no seated project has a shared marshal record (R74).
@@ -1668,7 +1668,7 @@ lead accepted (rows 5 and 6).
 | --- | --- | --- |
 | 1 | R101 holds: a managed lead's sandbox holds no push credential, no marshal key and no login of a hosting or cloud service; it keeps its own grantee key below its state root, and a push goes by request to a relay on the authority side | R101 amended; R104 to R108 new; Terms, Roots and the reading guide follow |
 | 2 | no token of a hosting service, one that can only read included; the authority side publishes what a lead needs, the state of a pull request's checks and the value of `OWNER_SIGNERS` | R101 and R104; O19 new |
-| 3 | finding F7 of the design note: R101 says what it means for the lead's own keys, for a key that a trust set of the authority side lists, the key of `check-record/1` among them, and for the relay's key; one test decides for every key, and the qualification checks cover the lead's keys and the key of `check-record/1` | R101 and its checks 2 to 4 |
+| 3 | finding F7 of the design note: R101 says what it means for the lead's own keys, for a key that a trust set of the authority side lists, the key of `check-record/2` among them, and for the relay's key; one test decides for every key, and the qualification checks cover the lead's keys and the key of `check-record/2` | R101 and its checks 2 to 4 |
 | 4 | the push request, its result, the exit statuses of a verb that waits and the relay's checks, with the three points in which the relay's policy differs from an unseated project | R104 to R108; R9, R18, R32, R66, R70, R88 and R96 follow |
 | 5 | the request's `id` does not change with time: `at` is the intent record's, so a verb run again writes the same request; the request carries grant ids, never a copied chain; the relay takes `scan` and `gate` as no evidence; the wait is 10 minutes by default; the request verb is `push request REF`; develop takes only a `--no-ff` merge onto its old tip | R105, R107 and R108 |
 | 6 | what the supervising layer does: it fills the mirror from the clone by exact object ids, the lead fetches from the mirror, the gate of develop runs on the authority side as a gate user of its own, a result is not signed in phase 1, and until grants exist the owner moves develop | R108; R106, the Roots paragraph and Limits follow |

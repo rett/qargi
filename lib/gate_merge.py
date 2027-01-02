@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The verb behind `qargi gate merge` (check-record/1, spec section 12): lib/gate.py calls merge(gate_module, opts, merger_argv) -> the exit status.
+"""The verb behind `qargi gate merge` (check-record/2, spec section 12): lib/gate.py calls merge(gate_module, opts, merger_argv) -> the exit status.
 The merge commit M that is tested is the commit that lands; the merger only moves the target, with a compare-and-swap."""
 import os, re, secrets, shutil, subprocess, sys, tempfile, time
 
@@ -193,8 +193,11 @@ class Merge:
     def ledger_other(self, g, M):
         return self.other_commit(g, self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env), M, 'the ledger')
 
+    def old_in_ledger(self, g):
+        return self.G.refuse_old(g.ledger.root, g.tree, g.base, g.env)
+
     def mirror_other(self, g, mirror, M):
-        where = 'the record ref refs/check-record/1/%s of %s' % (g.tree, g.remote)
+        where = 'the record ref %s of %s' % (self.G.GR.ref_name(g.tree), g.remote)
         return self.other_commit(g, self.G.CR.mirror_subject_commits(mirror, g.base, g.env, where), M, where,
                                  'The same merge may have landed there already: fetch %s and look. ' % self.into)
 
@@ -205,11 +208,11 @@ class Merge:
         except (OSError, ValueError) as e:
             return 'the commits that the records of (%s, %s, %s) name cannot be read: %s' % (g.tree, g.base, g.env, e)
 
-    def judge(self, g, M, checks, tip, joined, new):
+    def judge(self, g, M, checks, tip, old, joined, new):
         """Gate.judge: why the records NEW stay here, or None. They stay only when CI accepts M now and would refuse it with them.
         Evidence against M (a fail, a missing record) is pushed all the same: CI has to see it."""
         def look(ref):
-            ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=ref, checks=checks)[0]
+            ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, tip=ref, old_tip=old, checks=checks)[0]
             return ci, ci.reasons + ci.notes if not ci.accepted else [x for x in [self.mirror_other(g, self.repo.gr.mirror(ref), M)] if x]
         try:
             if look(tip)[1]:
@@ -219,7 +222,7 @@ class Merge:
         ci, why = look(joined)
         if not why or ci.evidence:
             return None
-        return '%s: CI accepts %s on refs/check-record/1/%s of %s as it is, and would refuse it with them. A later `qargi gate run --remote` that ' \
+        return '%s: CI accepts %s on refs/check-record/2/%s of %s as it is, and would refuse it with them. A later `qargi gate run --remote` that ' \
                'writes a record of this tree still pushes them, and blocks the commit then. Why: %s%s' \
                % (self.G.held(new), M, g.tree, g.remote, '; '.join(why)[:1000], self.G.listed(new))
 
@@ -234,12 +237,12 @@ class Merge:
             return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
         try:
             fetched = G.remote_fetch(self.repo, g.remote, g.tree)
-            if fetched.tip is None:  # GitRepo.ci would look at the local ref then
-                return '%s has no refs/check-record/1/%s' % (g.remote, g.tree)
+            if fetched.tip is None:
+                return '%s has no %s' % (g.remote, G.GR.ref_name(g.tree))
             if g.other:
                 return self.mirror_other(g, fetched.mirror, M) or \
                     'the record ref changed while the merge looked at it, and the records of %s are not on it: call again' % M
-            ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=fetched.tip, checks=checks)
+            ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, tip=fetched.tip, old_tip=fetched.old_tip, checks=checks)
             if ci.accepted:  # GitRepo.ci finds a commit that only this repository holds, and CI does not
                 return self.mirror_other(g, fetched.mirror, M)
         except (G.RemoteError, CR.UsageError, ValueError, OSError) as e:
@@ -275,8 +278,9 @@ class Merge:
             self.gate = None
             return self.end('error', key, 'the merge commit %s does not have the parents (%s, %s)' % (M, O, F))
         try:
-            word, digest = self.any_digest(g)
-            other = None if word else self.ledger_other(g, M)
+            old = self.old_in_ledger(g)
+            word, digest = (None, None) if old else self.any_digest(g)
+            other = old or (None if word else self.ledger_other(g, M))
             if not (word or other) and g.remote is not None and g.profile['id'] == 'none' \
                     and CR.verify_key(g.ledger, key, g.trust, objects=g.repo.gr.subject, checks=g.priv).verdict != 'pass':
                 other = NONE_REMOTE  # before the key gets a pass that no profile can replace
@@ -296,7 +300,7 @@ class Merge:
             return self.end('refused', key, other + '. Nothing is run, recorded or landed')
         g.guard = lambda: self.under_lock(g, M)
         checks = g.priv.as_item10()  # execute removes the private copies
-        g.judge = lambda tip, joined, new: self.judge(g, M, checks, tip, joined, new)
+        g.judge = lambda tip, old, joined, new: self.judge(g, M, checks, tip, old, joined, new)
         word = g.execute()
         self.gate, self.passed = None, word == 'pass'
         if word != 'pass':
@@ -312,8 +316,9 @@ class Merge:
                             % ('; '.join(moved), T, O))
         try:
             res = CR.verify_key(g.ledger, key, g.trust, objects=g.repo.gr.subject)
-            again, digest = self.any_digest(g)
-            other = None if again else self.ledger_other(g, M)
+            old = self.old_in_ledger(g)
+            again, digest = (None, None) if old else self.any_digest(g)
+            other = old or (None if again else self.ledger_other(g, M))
         except (OSError, ValueError, CR.UsageError) as e:
             return self.end('refused', key, 'the verdict of the key cannot be verified again: %s' % e)
         if res.verdict != 'pass':
@@ -371,7 +376,7 @@ class Merge:
         if self.passed or g.last_written in ('pass', 'aborted'):
             way = 'the same call again pushes them'
         elif g.last_written:
-            way = 'the next `qargi gate run --remote` that writes a record of this tree pushes them'
+            way = '`qargi gate run --remote` on the merge commit %s pushes them' % g.commit
         else:
             way = '`qargi gate run --remote` on the merge commit %s writes the fail of the stopped run and pushes them' % g.commit
         return '. Records of this tree may be missing on %s: %s' % (g.remote, way)
