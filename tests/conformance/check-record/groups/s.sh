@@ -51,7 +51,7 @@ s_s3() {
 }
 
 
-# S01: one envelope with the canonical JSON of its statement (statement document, 2), no trailing LF
+# S01: statement document, 2
 fx_S01() {
   local f
   s_k01
@@ -66,7 +66,7 @@ fx_S01() {
   [ "$CR_VRC" = 0 ] || fail "the reference verifier does not accept the records (exit $CR_VRC): $(cr_vtail)"
 }
 
-# S02: exactly the fields of the statement document, 3, and their types, with the consistency rules
+# S02: statement document, 3
 fx_S02() {
   local f kd d
   s_k01
@@ -143,7 +143,6 @@ PY
   expect_eq "$(rget "$KR/0001.fail.json" /failedStep)" a "/failedStep of R01's 0001.fail.json"
 }
 
-# S03: the chain of seq and prev
 fx_S03() {
   s_k01
   expect_eq "$(rget "$K/0000.pending.json" /seq)" 0 "/seq of 0000.pending.json"
@@ -185,7 +184,6 @@ fx_S05() {
   done
 }
 
-# S06: key missing
 fx_S06() {
   mkfixrepo
   s_key_exit2 --key "$FX/keys/nofile"
@@ -198,7 +196,6 @@ fx_S07() {
   s_key_exit2
 }
 
-# S08: key not in signers (spec 10.3)
 fx_S08() {
   mkfixrepo
   s_key_exit2 --key "$KEY2"
@@ -236,7 +233,6 @@ fx_S11() {
   expect_status 1 invalid
 }
 
-# S12: trust override
 fx_S12() {
   s_s3
   # shellcheck disable=SC2034  # FX_TRUST is read by the hooks of lib.sh
@@ -245,7 +241,6 @@ fx_S12() {
   expect_status 0 pass
 }
 
-# S13: log hash
 fx_S13() {
   s_k01
   expect_file "$K/0000.log"
@@ -253,7 +248,6 @@ fx_S13() {
   expect_eq "$(rget "$K/0001.pass.json" /log/bytes)" "$(stat -c %s "$K/0000.log")" "/log/bytes"
 }
 
-# S14: key path from CHECK_RECORD_KEY
 fx_S14() {
   local K
   mkfixrepo

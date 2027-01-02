@@ -246,7 +246,6 @@ fx_O04() {
   expect_file "$k/0000.pending.json"; expect_file "$k/0001.pass.json"
 }
 
-# a push failure changes neither the word nor the exit code of the run
 fx_O05() {
   local d k
   o_setup
@@ -271,7 +270,6 @@ fx_O06() {
   o_expect_mirror "$TREE_S1" "$B0/$d/none/$PA" "$k" 0000.pending.json 0001.fail.json
 }
 
-# an aborted record is pushed too
 fx_O07() {
   local d k
   o_setup
@@ -696,8 +694,8 @@ fx_O28() {
   expect_eq "$?" 2 "the exit of the key mode with a graft file"
 }
 
-# C1 adds a signer and C2 on it has that signer's pass: without --target or --require-objects CI could not tell. Nothing that CI has to be told has a default
-# (spec 11.4): each missing option is exit 2, and the message names it.
+# C1 adds a signer and C2 on it has that signer's pass: without --target or --require-objects CI could not tell. So no such option
+# has a default (spec 11.4).
 fx_O29() {
   local d opt i id
   local -a all with
@@ -1104,7 +1102,6 @@ o_old_ref() {
   for p in "$@"; do files+=("$p=$W/old"); done
   plant_ref "refs/check-record/1/$TREE_S1" "check-record/1 $TREE_S1" - "${files[@]}"
 }
-# a record of version 1 in the history of its ref refuses the commit, wherever it lies there (spec 9.5 and 11.4, item 12)
 fx_O45() {
   local d p old tip part before
   o_setup
@@ -1113,7 +1110,6 @@ fx_O45() {
   gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
   tip=$(o_tip "$TREE_S1")
-  # other bases and envs are no reason
   o_old_ref "$S1/$p" "root/$p" "$B0/$SHA_NONE/abc123def456/$PA/0001.fail.json"
   o_ci "$S1" "$B0" "$d"
   o_expect_ci accepted pass
@@ -1152,7 +1148,7 @@ fx_O46() {
   expect_eq "$(ledger_files "$L2")" "" "the records of the second ledger"
 }
 
-# CI is given the ids that the two refs have on the server: another id, `none` for a ref that is there, or a cut history of version 1 is no decision (spec 11.4)
+# the ids that CI is given for the two refs (spec 11.4)
 fx_O47() {
   local d id old
   o_setup
@@ -1182,7 +1178,7 @@ fx_O47() {
   o_no_decision 'the history of version 1 is cut' "$id" "$old"
 }
 
-# the first commit of the ref holds a file that is not readable: it is no record that anybody can name, and every later root is a late one (spec 9.4 and 11.4, item 8)
+# nobody can name an unreadable file, so after one in the first commit every later root is a late one (spec 9.4 and 11.4, item 8)
 fx_O48() {
   local d k p
   o_setup
@@ -1207,7 +1203,6 @@ fx_O48() {
   grep -q 'item 8' "$CI_OUT" || fail "CI does not say that the root is a late one: $(cr_tail "$CI_OUT")"
 }
 
-# the files that are no record, in the place of a pass that CI accepts
 fx_O49() {
   local d kind p k
   o_setup

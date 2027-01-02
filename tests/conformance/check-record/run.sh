@@ -8,8 +8,8 @@
 # and, last, one of:
 #   result: conformant | result: conformant without sandbox | result: not conformant (N)
 # The exit status is 0 for the first two and 1 for the third; 2 is a usage error or an empty selection. "Without sandbox" is the result
-# when any fixture was skipped for want of the sandbox (a capability skip; any skip in groups Z and T, and in a fixture that runs under a
-# sandbox profile; see README.md, "Skips and the result"): it does not qualify an implementation to write records that CI accepts.
+# when any fixture was skipped for want of the sandbox (README.md, "Skips and the result"): it does not qualify an implementation to
+# write records that CI accepts.
 #
 # usage: run.sh [--group C,D,...] [--only ID[,ID...]] [-j N] [--list] [--selftest]
 #   --group    run the fixtures of these groups (their letters); without it, every group (all groups/*.sh must exist)
@@ -40,8 +40,8 @@ drv_usage() { sed -n '/^# usage:/,/^# Environment:/p' "$CR_DIR/run.sh" | sed 's/
 drv_die() { echo "run.sh: $*" >&2; exit 2; }
 drv_group_file() { local g=$1; printf '%s/%s.sh' "$GROUPS_DIR" "${g,,}"; }
 
-# drv_load_group LETTER: sets GROUP_IDS to the fixture ids defined by groups/<letter>.sh, sorted bytewise. The file is sourced in a
-# subshell (after lib.sh) and must only define functions: anything it prints is an error. Returns 2 after printing the reason.
+# drv_load_group LETTER: sets GROUP_IDS to the fixture ids defined by groups/<letter>.sh, sorted bytewise. The file must only
+# define functions: anything it prints is an error. Returns 2 after printing the reason.
 drv_load_group() {
   local g=$1 f names err n id rc
   GROUP_IDS=()
@@ -170,7 +170,6 @@ drv_selftest() {
   st_fail() { echo "selftest FAIL: $1" >&2; bad=1; }
   st_eq() { if [ "$1" = "$2" ]; then st_ok "$3"; else st_fail "$3: got '$1', wanted '$2'"; fi; }
 
-  # the hashes of the spec
   printf '# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n' > "$T/checks"
   printf '#!/bin/sh\nexec make test\n' > "$T/run-tests.sh"
   st_eq "$(sha256_file "$T/checks")" 1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667 "statement document, 3.2: sha256 of the example checks file"
@@ -201,7 +200,6 @@ drv_selftest() {
   python3 -I "$CR_DIR/profile.py" canonical "$d/empty-expose.json"; st_eq "$?" 1 "profile.py: \"expose\":[] is not canonical"
   st_eq "$(python3 -I "$CR_DIR/profile.py" write terminal --terminal)" '{"binds":[],"env":{"pass":[],"set":[]},"id":"terminal","network":"loopback","schema":"check-record-sandbox/1","terminal":"private","unshare":["ipc","net","pid"]}' "profile.py: --terminal adds the field"
 
-  # the errata record
   ( cd "$CR_DIR" && sha256sum -c --quiet ERRATA.sha256 >/dev/null 2>&1 ); st_eq "$?" 0 "ERRATA.sha256 holds the sha256 of ERRATA.md"
 
   # the committed test keys, or throwaway ones (the oids then differ)
@@ -366,7 +364,7 @@ EOF
   cat > "$g/v.sh" <<'EOF'
 fx_V01() { mkdir -p "$L/check-record-2/t/b/d/none"; : > "$L/check-record-2/t/b/d/none/0000.pending.json"; }
 EOF
-  # a real ledger for the hooks against the real verify-record.py: the records are written by record.py, never by the implementation
+  # the hooks against the real verify-record.py, on records that record.py writes
   cat > "$g/r.sh" <<'EOF'
 # r_ledger: a valid ledger in $L (a pending and a pass record of S1); sets RDIG and RKD (the key directory).
 r_ledger() {

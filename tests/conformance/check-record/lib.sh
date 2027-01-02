@@ -11,7 +11,6 @@
 : "${FX_NOHOOK:=}"
 : "${FX_TRUST:=}"
 
-# the built-in profiles of spec 6.4
 SHA_NONE=e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe
 SHA_DEFAULT=aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac
 SHA_FIX=569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3
@@ -27,9 +26,8 @@ fx_result() {
 # also from a subshell: the main shell has a TERM trap that exits
 fx_die() { kill -TERM "${FX_PID:-$$}" 2>/dev/null || :; exit 1; }
 fail() { fx_result notok - "$*"; fx_die; }
-# a missing tool or uid; counts toward "conformant without sandbox" in groups Z and T and wherever a sandbox profile is used
+# a missing tool or uid; counts as a sandbox skip only in groups Z and T and under a sandbox profile
 skip() { if [ "${FX_SANDBOXED:-1}" = 1 ]; then fx_result skip plain "$*"; else fx_result skip plain0 "$*"; fi; fx_die; }
-# the sandbox capability is missing: always counts toward "conformant without sandbox"
 skip_cap() { fx_result skip cap "$*"; fx_die; }
 # not applicable on this host by design: never counts
 skip_na() { fx_result skip na "$*"; fx_die; }
@@ -110,15 +108,14 @@ else:
 ' "$1" "$2"
 }
 
-# For a record (an envelope file), all by record.py. rget FILE POINTER: a value of the predicate, printed like jget prints it.
+# rget FILE POINTER: a value of a record's predicate, printed like jget prints it
 rget() { python3 -IB "$CR_DIR/record.py" get "$1" "$2"; }
-# the hash of the record, which is not the sha256 of the file
+# not the sha256 of the file
 rhash() { python3 -IB "$CR_DIR/record.py" hash "$1"; }
-# the subject commit
 rcommit() { python3 -IB "$CR_DIR/record.py" commit "$1"; }
 # FILE CODE [KEYFILE]: change the record (the statement is s, its predicate r) and sign it again
 redit() { python3 -IB "$CR_DIR/record.py" edit "${3:-$KEY}" "$1" "$2" || fail "cannot change $(basename "$1")"; }
-# KIND FILE [KEYFILE]: make a file of it that is no record (the kinds: record.py damages)
+# KIND FILE [KEYFILE]; the kinds: record.py damages
 rdamage() { python3 -IB "$CR_DIR/record.py" damage "$1" "${3:-$KEY}" "$2" || fail "cannot damage $(basename "$2"): $1"; }
 
 is_canonical() {
@@ -331,8 +328,7 @@ expect_ledger_unchanged() {
   [ "$now" = "$SNAP" ] || fail "the ledger changed: was [$(printf '%s' "$SNAP" | tr '\n' ' ')], now [$(printf '%s' "$now" | tr '\n' ' ')]"
 }
 
-# TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR, changed by the python CODE (the statement is s, its predicate r), signed
-# again and planted as the first commit of the record ref: what a signer that breaks the rules can write
+# TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR, changed by CODE (as in redit) and planted as the first commit of the ref
 plant_forged() {
   local tree=$1 k=$2 prefix=$3 key=$4 code=$5 n dir=$FX/forged
   local -a files=()
@@ -357,7 +353,7 @@ PY
   for n in 0000.pending.json 0001.pass.json; do files+=("$prefix/$n=$dir/$n"); done
   plant_ref "refs/check-record/2/$tree" "check-record/2 $tree" - "${files[@]}"
 }
-# REF MESSAGE PARENT|- [PATH=FILE]...: a commit on the remote that holds these files and nothing else, and REF at it. Sets PLANTED.
+# REF MESSAGE PARENT|- [PATH=FILE]...: a commit on the remote with these files only, and REF at it. Sets PLANTED.
 plant_ref() {
   local ref=$1 msg=$2 parent=$3 idx=$FX/plant-index.$RANDOM$RANDOM spec t; shift 3
   GIT_INDEX_FILE=$idx cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
@@ -522,15 +518,14 @@ fx_hooks() {
   return 0
 }
 
-# VERSION TREE: what the server answers for that record ref, as the caller of the ci mode has to give it
+# VERSION TREE: what the server answers for that record ref
 cr_ref_id() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/$1/$2" 2>/dev/null || echo none; }
-# CI-REPO COMMIT OPTION...: the ci mode in that repository, with the ids of the two record refs on the server. An option given here comes last.
+# CI-REPO COMMIT OPTION...: an option given here comes last and wins
 cr_ci() {
   local ci=$1 c=$2 t; shift 2
   t=$(cr_git --no-replace-objects -C "$ci" rev-parse "$c^{tree}") || fail "$c is not in the CI repository"
   python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$c" --require-objects --record-ref "$(cr_ref_id 2 "$t")" --old-record-ref "$(cr_ref_id 1 "$t")" "$@" 2>&1 </dev/null
 }
-# CI-REPO: fetch the record refs of both versions, as they are on the server now
 cr_ci_fetch() { cr_git -C "$1" fetch -q --prune "$REM" '+refs/check-record/1/*:refs/check-record/1/*' '+refs/check-record/2/*:refs/check-record/2/*'; }
 
 # Sets FX, W (entered), REPO, L, L2 (ledgers, not created), P (profiles), PR (private root), KEYDIR, KEY (k-good), KEY2 (k-other) and REM.
