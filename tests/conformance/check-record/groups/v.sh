@@ -324,3 +324,10 @@ fx_V35() {
   expect_status 1 error
   [ -z "$(ledger_files)" ] || fail "records were written: $(ledger_files | tr '\n' ' ')"
 }
+
+# one run is one runId (spec 8); the pass has a good signature and names its pending record
+fx_V36() {
+  v_k01
+  v_rec "$K/0001.pass.json" "$K/0001.pass.json" 'r["runId"] = "9" * 32'
+  v_check; expect_status 1 invalid
+}

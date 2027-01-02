@@ -22,7 +22,7 @@ The errata E1, E2 and E4 to E6 of version 1 are part of the text of version 2. T
 | E4, 12: no merge in the record ref | 11.4, item 10 | O33 |
 | E4, 13: a commit keeps a valid trust set | 10.3; 11.4, item 11 | O34, X13, Y34 |
 | E4, 14: records that CI could never verify | 6.1, step 3 | O35 |
-| E4, 15: a second commit is not recorded for a remote | 9.6 | O36, O37, O39, O41 |
+| E4, 15: a second commit is not recorded for a remote | 9.6 | O04, O36, O37, O39, O41 |
 | E4, 16: a second commit's records are not pushed | 9.7, rule 1 | O38, O40, O43, O44, M46, M50 |
 | E5: rules without a fixture in the plan | 6.2, 6.4, 6.8; 12, step 5 | R25, Z31, L13, M23 |
 | E6: `merge` lands the commit that it tested | 12; 9.7, rule 2 | M01, M05b, M05c, M08 to M10, M14, M15, M20, M24, M25, M28 to M55 |
