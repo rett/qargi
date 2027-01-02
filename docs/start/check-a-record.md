@@ -16,7 +16,8 @@ is a **record**. This page shows how to check a record without installing qargi,
 A record is one file: an **envelope** in JSON that holds a **statement** and a signature over it, both in base64. The
 statement has the form of an [in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md),
 and the envelope is the one of [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md). The type of the
-statement, `check-record/v2`, is qargi's own: no one else has reviewed or adopted it, and it may still change.
+statement, `check-record/v2`, is qargi's own and no common
+standard. Its [specification](../reference/check-record/README.md) is part of this repository.
 
 Here is the statement of the passing record of the example below. In the file it is one line; here it is split over
 several, without all of its fields, and long values are cut short with `...`.
@@ -233,7 +234,7 @@ What exists today:
 - There is no ready-made CI job, and qargi's own commands for finishing a branch do not read records yet.
 
 [The exact-tree gate](../flow/gate.md) describes the records, the trust lists and the ref. The rules a record must meet are
-tested by the [conformance suite](../../tests/conformance/check-record/README.md).
+in the [specification](../reference/check-record/README.md) and tested by the [conformance suite](../../tests/conformance/check-record/README.md).
 
 ## SLSA provenance and in-toto attestations
 

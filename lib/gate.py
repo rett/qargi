@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""qargi gate: the reference implementation of check-record/2, the exact-tree gate. "Spec" is its unpublished
-text; docs/flow/gate.md describes the rules.
+"""qargi gate: the reference implementation of check-record/2, the exact-tree gate. "Spec" with a
+number is a section of docs/reference/check-record/ledger-and-ci.md.
 A gate runs the declared steps of a checks file on one exact tree, in a private clone and a sandbox, and writes a signed record of the result;
 the first failed step stops the run and a fail is final. bin/qargi execs this module (no wrapper process stays between the caller and the gate,
 so a signal or a kill reaches the gate itself).

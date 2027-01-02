@@ -1,6 +1,6 @@
 # The exact-tree gate
 
-`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/2`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. The text of the specification is not published. Until it is, this page, the suite and its `ERRATA.md` describe the rules. Records of version 1 are not read: [what that means for you](#records-of-version-1).
+`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/2`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. [The specification](../reference/check-record/README.md) has an introduction, a page on the file and a page on runs, the ledger and CI. Where this page differs from it, the specification decides. Records of version 1 are not read: [what that means for you](#records-of-version-1).
 
 In this version the gate is a verb of its own. The flow verbs (`feature verify`, `feature finish`, `release`) still run the whole suite and read their own records; they do not read or write check records yet.
 
@@ -126,7 +126,7 @@ A profile is the canonical JSON (sorted keys, no whitespace, ASCII only) of an o
 
 ## The record file
 
-A record is one file: an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/secure-systems-lab/dsse/blob/master/envelope.md), with the signature inside. The subject of the statement is the commit that was tested. The result, the key, the steps and the links to other records are in its `predicate`.
+A record is one file: an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/secure-systems-lab/dsse/blob/master/envelope.md), with the signature inside. [The statement](../reference/check-record/statement.md) describes every field. The subject is the commit that was tested. The result, the key, the steps and the links to other records are in its `predicate`.
 
 - The hash of a record, which `prev`, `ledgerPrev` and `treePrev` hold, is the sha256 of the statement (the decoded `payload`), not of the file.
 - The signature covers the statement in DSSE's pre-authentication encoding: `DSSEv1 28 application/vnd.in-toto+json LENGTH STATEMENT`. It is an SSH signature, so a tool that reads DSSE and in-toto can load the file, but `ssh-keygen` has to verify it.
@@ -339,7 +339,7 @@ On exit 0 or 1 the last line of standard output is `check-record/2 WORD tree=TRE
 
 ## Running another implementation
 
-The conformance suite is `tests/conformance/check-record`: one fixture for each rule, in groups C to Z, run against any program that provides the verbs and the command line of the specification. It needs bash, git, `ssh-keygen`, python3, `timeout` and `setsid`, and the user, mount, pid and network namespaces for the sandboxed groups. Run it as a normal user: a caller of uid 0 is refused by every sandboxed run, so as root only fixture T24 means anything.
+The conformance suite is `tests/conformance/check-record`: one fixture for each rule, in groups C to Z, run against any program that provides the verbs and the command line of [the specification](../reference/check-record/ledger-and-ci.md#13-command-line-and-exit-codes). It needs bash, git, `ssh-keygen`, python3, `timeout` and `setsid`, and the user, mount, pid and network namespaces for the sandboxed groups. Run it as a normal user: a caller of uid 0 is refused by every sandboxed run, so as root only fixture T24 means anything.
 
 ```sh
 GATE_IMPL='sh /abs/path/gate.sh' bash tests/conformance/check-record/run.sh -j 4

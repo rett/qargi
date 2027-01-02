@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """check-record/2, the library of the exact-tree gate: checks file, digest, records, ledger, trust set, verdicts and CI acceptance.
-docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules; the numbers in comments are sections of that specification.
+docs/reference/check-record/ is the specification; a number in a comment is a section of its ledger-and-ci.md.
 It is never more lenient than the reference verifier (tests/conformance/check-record/verify-record.py). It runs no step and writes no ref."""
 import base64, binascii, collections, datetime, errno, fcntl, functools, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time
 

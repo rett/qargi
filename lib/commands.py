@@ -1173,7 +1173,7 @@ COMMANDS = {
                  "Exit 0 pass (merged), 1 any other word (fail, busy, none, invalid, refused, error, mismatch), 2 a wrong call or configuration, with nothing written and no status line; "
                  "on exit 0 or 1 the last line of standard output is 'check-record/2 WORD tree=T base=B|root digest=D env=E'. "
                  "It takes no --json. run, merge, gc-subjects and key are the lead's (they sign with the lead's key or change its records): a member's guard refuses them; check only reads. "
-                 "The command line is the one of the check-record/2 spec, so any implementation runs the conformance suite in tests/conformance/check-record."),
+                 "The command line is the one of the specification (docs/reference/check-record), so any implementation runs the conformance suite in tests/conformance/check-record."),
         "scripts": ["gate.py"],
         "verbs": {
             "run": verb("Run the checks on one commit's tree and record the result, unless its key already has a verdict", [],
@@ -1222,7 +1222,7 @@ COMMANDS = {
                            opt("--trust", "a directory with the three trust files", "DIR", "dir"), opt("--env", "the env id of the key (default none)", "ID"),
                            opt("--sandbox", "the sandbox profile (default default)", "ID"), opt("--profiles", "the directory of the profile files", "DIR", "dir"),
                            opt("--remote", "the remote of the record refs", "REMOTE"), opt("--private-root", "where the private directory is made", "DIR", "dir")],
-                          desc=("The merge flow of the check-record/2 spec. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
+                          desc=("The merge flow of the check-record/2 specification. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
                                 "git configuration, tests it as run does, and starts the merger after --, which moves the target to that commit. The merger must hold {expect-commit} "
                                 "(replaced with the tested commit) and {expect-base} (with the head of the target it was made on); it builds no merge, moves the target with a "
                                 "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
