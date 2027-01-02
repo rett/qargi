@@ -750,7 +750,7 @@ print(subprocess.run(["git", "-C", repo, "hash-object", "-t", "tree", "-w", "--l
 git -C "$BRX" fetch -q "$BRG" "$tip"; mkodd() { env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$BRX" commit-tree "$@"; }
 git -C "$BRX" update-ref "$ref" "$(mkodd "$tip^{tree}" -p "$(mkodd "$oddt" -m odd)" -m good)"
 run gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRX"
-{ [ "$RC" = 0 ] && word pass && grep -qF "has an entry in its history with a file mode that git does not write ('x' in the tree $oddt with the mode 100664): no pass of this tree is accepted by CI" "$T/e"; } \
+{ [ "$RC" = 0 ] && word pass && grep -qF "has an entry in its history that git does not write ('x' in the tree $oddt with the mode 100664): no pass of this tree is accepted by CI" "$T/e"; } \
   && ok "an unusual file mode in an older commit of the record ref is named on standard error" || { no "a mode in the record ref (rc=$RC)"; shown; }
 
 GIT_INDEX_FILE=$mi g read-tree "$S1"
@@ -957,8 +957,26 @@ run vgate run "$T/LV" --commit "$on2"; vnone "and a second branch with a set of 
 l=$T/LU1; run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } || no "(setup) a pass"
 bad=$l/check-record-2/$S1/root/$(printf 'd%.0s' {1..64})/none/0001.fail.json; mkdir -p "$(dirname "$bad")"; echo cut > "$bad"; have=$(recs_of "$l")
 run rgate "$l" --checks "$T/other"
-{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && grep -qF "or from refs/check-record/2/$S1 if it was pushed. Do not delete it and do not start a new ledger" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word invalid && grep -qF "$bad cannot be read" "$T/e" && grep -qF "refs/check-record/2/$S1 of the remote if it was pushed" "$T/e" && [ "$(recs_of "$l")" = "$have" ] && [ "$(subjects)" = 0 ]; } && ok "a run beside a record of another key that cannot be read: invalid, nothing written" || { no "run beside an unreadable record (rc=$RC)"; shown; }
 run rgate "$l" --checks "$T/pass"; { [ "$RC" = 0 ] && word pass; } && ok "and the key that has its pass keeps it" || { no "the pass beside an unreadable record (rc=$RC)"; shown; }
+cp -a "$l" "$T/LU2"; run rgate "$T/LU2" --checks "$T/other"
+grep -qE "Make the file readable, or bring back the exact file: .*Never delete it.*Only if there is no copy anywhere: put the whole directory $T/LU2/check-record-2 aside, never delete it, .*this machine then forgets every fail of the old one, a pushed one too, .*tested again and pass.*docs/flow/gate\.md, \"When a record is damaged\"" "$T/e" \
+  && grep -qx '### When a record is damaged' "$ROOT/docs/flow/gate.md" && ok "the message gives the way out in its order, with what a new ledger costs" || { no "the way out in the message"; shown; }
+mv "$T/LU2/check-record-2" "$T/LU2-old"; run rgate "$T/LU2" --checks "$T/other"
+{ [ "$RC" = 0 ] && word pass && [ -e "$T/LU2-old${bad#"$l/check-record-2"}" ]; } && ok "with the whole directory put aside, the next run starts a new ledger" || { no "a run after the ledger was put aside (rc=$RC)"; shown; }
+audit() { python3 "$ROOT/tests/conformance/check-record/verify-record.py" audit "$1" > "$T/o" 2> "$T/e"; }
+for at in "$(dirname "$bad")/0002.fail.json" "$(recs_of "$l" | grep pass.json)"; do
+  cp -a "$l" "$T/LU3"; d=$T/LU3${at#"$l"}; rm "$T/LU3${bad#"$l"}"; rm -f "$d"; mkdir -p "$d"
+  run rgate "$T/LU3" --checks "$T/other"
+  { [ "$RC" = 1 ] && word invalid && grep -qF "$d cannot be read, because it is no file" "$T/e" && grep -qF "Move it out of $T/LU3 and keep it" "$T/e"; } && ok "a directory under the name of a record: the message says to move it and to ask the audit" || { no "a directory under a record's name (rc=$RC)"; shown; }
+  mv "$d" "$T/moved"; run audit "$T/LU3"; arc=$RC
+  if [ "$at" = "$(recs_of "$l" | grep pass.json)" ]; then
+    [ "$arc" != 0 ] && ! grep -q 'audit intact' "$T/o" && ok "and the audit shows that a record is missing where it stood" || { no "audit where a record is missing (rc=$arc)"; shown; }
+  else
+    { [ "$arc" = 0 ] && grep -q 'audit intact' "$T/o"; } && run rgate "$T/LU3" --checks "$T/other" && [ "$RC" = 0 ] && word pass && ok "and where none is missing the audit is intact and the next run writes" || { no "after the move (audit rc=$arc, run rc=$RC)"; shown; }
+  fi
+  rm -rf "$T/LU3" "$T/moved"
+done
 rm "$bad"; printf 'a echo cut > "%s"\n' "$bad" > "$T/cutter"
 run rgate "$l" --checks "$T/cutter"
 { [ "$RC" = 1 ] && word invalid; } && ok "a record that a step damages: the run ends without a pass" || { no "a step that writes into the ledger (rc=$RC)"; shown; }

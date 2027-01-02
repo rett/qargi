@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """check-record/2, the library of the exact-tree gate: checks file, digest, records, ledger, trust set, verdicts and CI acceptance.
-docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules; the numbers in comments are sections of that specification.
+docs/reference/check-record/ is the specification; a number in a comment is a section of its ledger-and-ci.md.
 It is never more lenient than the reference verifier (tests/conformance/check-record/verify-record.py). It runs no step and writes no ref."""
 import base64, binascii, collections, datetime, errno, fcntl, functools, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time
 
@@ -938,6 +938,8 @@ class Trust:
         for name in TRUST_FILES:
             if files.get(name) is None:
                 raise TrustError('the trust set has no .check-record/%s' % name)
+            if len(files[name]) > MS.MAX_FILE:
+                raise TrustError('.check-record/%s is larger than %d bytes' % (name, MS.MAX_FILE))
         self.signer_lines, self.signers, keys = [], {}, set()
         for line in _trust_lines('allowed_signers', files['allowed_signers']):
             m = SIGNER_LINE_RE.fullmatch(line)
@@ -975,21 +977,21 @@ class Trust:
         for name in TRUST_FILES:
             p = os.path.join(d, name)
             try:
-                st = os.stat(p)
+                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
             except FileNotFoundError:
                 files[name] = None
                 continue
             except OSError as e:
-                raise TrustError('cannot read %s: %s' % (p, e.strerror))
-            if not stat.S_ISREG(st.st_mode):
-                raise TrustError('%s is not a regular file' % p)
+                raise TrustError('%s is a symbolic link, not a regular file' % p if e.errno == errno.ELOOP else 'cannot read %s: %s' % (p, e.strerror))
             try:
-                with open(p, 'rb') as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise TrustError('%s is not a regular file' % p)
+                with open(fd, 'rb', closefd=False) as f:
                     files[name] = f.read(MS.MAX_FILE + 1)
             except OSError as e:
                 raise TrustError('cannot read %s: %s' % (p, e.strerror))
-            if len(files[name]) > MS.MAX_FILE:
-                raise TrustError('%s is larger than %d bytes' % (p, MS.MAX_FILE))
+            finally:
+                os.close(fd)
         return cls(files)
 
     def require_env(self, env):
@@ -1088,6 +1090,7 @@ def lock_held(keydir):
     return False
 
 
+WAY_ON = '. The steps are in docs/flow/gate.md, "When a record is damaged"'
 LOCK_REOPENS = 100  # when the directory disappears or the path changes
 
 
@@ -1481,16 +1484,25 @@ def _record_files(base, depth=4, onerror=None):
                     except OSError as e:
                         onerror(e)
             continue
-        dirnames[:] = []
-        for name in sorted(filenames):
+        for name in sorted(filenames + dirnames):
             if REC_NAME_RE.fullmatch(name):
                 out.append((os.path.join(rel, name), os.path.join(dirpath, name)))
+        dirnames[:] = []
     return out
 
 
 def _unlisted(e):
     raise OSError(e.errno, '%s, and nothing is written in the ledger until this is cleared. Put the directory itself in the place of a link to nothing, or make '
                            'the directory readable. Only what was never a part of the ledger can be moved away' % e.strerror, e.filename)
+
+
+def _file_or_link(path):
+    """True as well when that cannot be told."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return True
+    return stat.S_ISREG(mode) or stat.S_ISLNK(mode)
 
 
 def _read_record_file(path):
@@ -1574,7 +1586,7 @@ class Ledger:
         except UnicodeDecodeError:
             m = None
         if not m or not _safe_relpath(m.group(3)):
-            raise LedgerError('HEAD is not `LEDGERSEQ HASH PATH`')
+            raise LedgerError('HEAD is not `LEDGERSEQ HASH PATH`' + WAY_ON)
         return int(m.group(1)), m.group(2), m.group(3)
 
     def _write_head(self, seq, sha, relpath):
@@ -1591,24 +1603,33 @@ class Ledger:
             try:
                 rec = read_record(_read_record_file(path))
             except (OSError, ValueError) as e:
-                raise LedgerError('the record %s cannot be read (%s), and nothing is written until the exact file is back: take it from a copy of the '
-                                  'ledger, or from refs/check-record/2/%s if it was pushed. Do not delete it and do not start a new ledger: that can '
-                                  'lose a fail' % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1]))
+                if not _file_or_link(path):
+                    raise LedgerError('the record %s cannot be read, because it is no file (a directory, a pipe or the like), and nothing is written in the ledger until it '
+                                      'is gone. Move it out of %s and keep it, and then, before the next run, ask `python3 tests/conformance/check-record/'
+                                      'verify-record.py audit` in a checkout of qargi for that ledger. Only when it says `audit intact` is no record missing. '
+                                      'Otherwise put back what was moved and go on as with a damaged record: it can be a fail%s'
+                                      % (ascii(path)[1:-1], ascii(self.root)[1:-1], WAY_ON))
+                raise LedgerError('the record %s cannot be read (%s), and nothing is written in the ledger until this is cleared. Make the file readable, or bring '
+                                  'back the exact file: from a backup, from another machine, or from refs/check-record/2/%s of the remote if it was pushed. '
+                                  'Never delete it: it can be a fail. Only if there is no copy anywhere: put the whole directory %s aside, never delete it, and '
+                                  'the next run starts a new ledger. That has a cost: this machine then forgets every fail of the old one, a pushed one too, so '
+                                  'content that failed there can be tested again and pass%s'
+                                  % (ascii(path)[1:-1], ascii(str(e))[1:-1], ascii(rel.split(os.sep)[0])[1:-1], ascii(self.base)[1:-1], WAY_ON))
             recs.append((rel, rec.obj['ledger_seq'], rec.obj['ledger_prev'], rec.sha))
         head = self.head()
         if head is None:
             if recs:
-                raise LedgerError('HEAD is absent while the ledger holds records')
+                raise LedgerError('HEAD is absent while the ledger holds records' + WAY_ON)
             return None, None
         hseq, hsha, hrel = head
         if not any(r[0] == os.path.normpath(hrel) and r[1] == hseq and r[3] == hsha for r in recs):
-            raise LedgerError('HEAD names %s with ledgerSeq %d and the hash %s, and no such record is present' % (hrel, hseq, hsha))
+            raise LedgerError('HEAD names %s with ledgerSeq %d and the hash %s, and no such record is present' % (hrel, hseq, hsha) + WAY_ON)
         nxt = [r for r in recs if r[1] == hseq + 1 and r[2] == hsha]
         if len(nxt) == 1:
             hseq, hsha, hrel = nxt[0][1], nxt[0][3], nxt[0][0]
             self._write_head(hseq, hsha, hrel)
         if any(r[1] > hseq for r in recs):
-            raise LedgerError('the ledger holds a record above HEAD (ledgerSeq %d) that the one repair does not cover' % hseq)
+            raise LedgerError('the ledger holds a record above HEAD (ledgerSeq %d) that the one repair does not cover' % hseq + WAY_ON)
         return hseq, hsha
 
     def append_lock(self, timeout=MAX_LOCK_WAIT):
@@ -1964,7 +1985,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
     if mirror.records and first is None:
         reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
                        'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
-                       'with the all-zero id or an entry with an unusual mode')
+                       'with the all-zero id, an entry with an unusual mode or one name twice')
     late = late_check(mirror, first)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late, checks=checks)
     for principal, res in sorted(results.items()):
@@ -2109,24 +2130,32 @@ class GitRepo:
                         items.append((mode, typ, o, at + path))
             return items
 
-    def odd_mode(self, trees):
-        """-> the first entry, `NAME in the tree OID with the mode MODE`, in or below TREES whose mode no git writes, or None. Read from the stored trees,
-        since git shows such a mode as another one. A project's own trees can hold them; a record ref has no honest one."""
+    def _entries(self, oid, data):
+        """The (mode, name, id) of a stored tree as its bytes say: git shows an odd mode as another one."""
+        i, size = 0, len(oid) // 2
+        while i < len(data):
+            end = data.find(b'\0', i)
+            mode, _, name = data[i:end].partition(b' ')
+            i = end + 1 + size
+            if end < 0 or i > len(data):
+                raise UsageError('the tree %s is malformed' % oid)
+            yield mode, name.decode('utf-8', 'surrogateescape'), data[i - size:i].hex()
+
+    def odd_entry(self, trees):
+        """-> the first entry, `NAME in the tree OID with the mode MODE` or `NAME in the tree OID twice`, in or below TREES that no git writes, or None.
+        A project's own trees can hold them; a record ref has no honest one."""
         seen, todo = set(), set(trees)
         while todo:
             seen |= todo
             below = set()
             for oid, data in sorted(self._blobs(todo, 'tree').items()):
-                i, size = 0, len(oid) // 2
-                while i < len(data):
-                    end = data.find(b'\0', i)
-                    mode, _, name = data[i:end].partition(b' ')
-                    i = end + 1 + size
-                    if end < 0 or i > len(data):
-                        raise UsageError('the tree %s is malformed' % oid)
+                names = set()
+                for mode, name, sub in self._entries(oid, data):
                     if mode not in TREE_MODES:
-                        return '%s in the tree %s with the mode %s' % (ascii(name.decode('utf-8', 'surrogateescape')), oid, ascii(mode.decode('latin-1'))[1:-1])
-                    sub = data[i - size:i].hex()
+                        return '%s in the tree %s with the mode %s' % (ascii(name), oid, ascii(mode.decode('latin-1'))[1:-1])
+                    if name in names:
+                        return '%s in the tree %s twice' % (ascii(name), oid)
+                    names.add(name)
                     if mode in DIR_MODES and sub.strip('0'):
                         below.add(sub)
             todo = below - seen
@@ -2153,30 +2182,40 @@ class GitRepo:
     def trust(self, rev):
         if self.commit(rev) is None:
             raise TrustError('the trusted revision %s is not a commit' % rev)
-        files = {name: None for name in TRUST_FILES}
-        items = self._ls_tree(rev, *['.check-record/' + n for n in TRUST_FILES])
-        for mode, typ, oid, path in items:
-            if typ != 'blob' or mode not in ('100644', '100755'):
-                raise TrustError('%s:%s is not a regular file' % (rev, path))
-        blobs = self._blobs(oid for _, _, oid, _ in items)
-        for _, _, oid, path in items:
-            files[path.split('/', 1)[1]] = blobs[oid]
-        return Trust(files)
+        mode, oid = self._names(self.subject(self.commit(rev))[1]).get('.check-record', (None, None))
+        if mode is not None and mode not in DIR_MODES:
+            raise TrustError('%s:.check-record is not a directory' % rev)
+        names = self._names(oid) if oid else {}
+        found = {name: names[name] for name in TRUST_FILES if name in names}
+        for name, (mode, _) in found.items():
+            if mode not in (b'100644', b'100755'):
+                raise TrustError('%s:.check-record/%s is not a regular file' % (rev, name))
+        blobs = self._blobs(oid for _, oid in found.values())
+        return Trust({name: blobs[found[name][1]] if name in found else None for name in TRUST_FILES})
+
+    def _names(self, tree):
+        names = {}
+        for mode, name, oid in self._entries(tree, self._blobs([tree], 'tree')[tree]):
+            if name in names:
+                raise TrustError('the tree %s has the name %s twice' % (tree, ascii(name)))
+            names[name] = mode, oid
+        return names
 
     def tree_files(self, rev):
-        """None for an entry that is no regular blob or has the all-zero id, which names no object."""
+        """None for an entry that is no regular blob, stands there twice or has the all-zero id, which names no object."""
         items = [(path, oid if typ == 'blob' and mode in ('100644', '100755') and oid.strip('0') else None)
                  for mode, typ, oid, path in self._record_tree(rev)]
         blobs = self._blobs(oid for _, oid in items if oid)
-        return {path: blobs[oid] if oid else None for path, oid in items}
+        twice = {path for path, n in collections.Counter(path for path, _ in items).items() if n > 1}
+        return {path: blobs[oid] if oid and path not in twice else None for path, oid in items}
 
     def mirror(self, rev):
         return Mirror(self.tree_files(rev))
 
     def broken_trust(self, rev):
-        if not self._ls_tree(rev, '.check-record', recursive=False):
-            return None
         try:
+            if '.check-record' not in self._names(self.subject(rev)[1]):
+                return None
             self.trust(rev).close()
         except TrustError as e:
             return str(e)
@@ -2210,7 +2249,7 @@ class GitRepo:
                 if ln.startswith('parent ') and ln[7:] not in commits:
                     raise HistoryCut('the history of %s is incomplete (a shallow fetch): %s names a parent that is not in it' % (tip, c))
             trees.setdefault(head[0][5:], c)
-        odd = self.odd_mode(trees)
+        odd = self.odd_entry(trees)
         if odd:
             raise UsageError('the history of %s has the entry %s' % (tip, odd))
         out = []
@@ -2225,22 +2264,24 @@ class GitRepo:
         """With none of them, the first-parent history is the whole one."""
         return [c for c in self.record_history(rev) if len(self.subject(c)[2]) > 1]
 
-    def record_modes(self, rev):
-        odd = self.odd_mode(self.subject(c)[1] for c in self.record_history(rev))
+    def record_oddities(self, rev):
+        odd = self.odd_entry(self.subject(c)[1] for c in self.record_history(rev))
         return [odd] if odd else []
 
     def first_root(self, rev):
         commits = self.record_history(rev)
-        if self.odd_mode(self.subject(c)[1] for c in commits):
+        if self.odd_entry(self.subject(c)[1] for c in commits):
             return None
         trees = [self._record_tree(c) for c in commits]
         if any(typ == 'tree' for items in trees for _, typ, _, _ in items):  # what such a commit added cannot be known
             return None
-        history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items
-                    if typ == 'blob' and _record_path(path)} for items in trees]
+        history = [{path: (typ, oid) if oid.strip('0') else None for mode, typ, oid, path in items if _record_path(path)} for items in trees]
         cache = {}
 
-        def load(oid):
+        def load(entry):
+            typ, oid = entry
+            if typ != 'blob':
+                return b''  # a submodule entry: added, and no record
             if oid not in cache:
                 cache.update(self._blobs([oid]))
             return cache[oid]

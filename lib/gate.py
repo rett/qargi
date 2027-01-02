@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""qargi gate: the reference implementation of check-record/2, the exact-tree gate. "Spec" is its unpublished
-text; docs/flow/gate.md describes the rules.
+"""qargi gate: the reference implementation of check-record/2, the exact-tree gate. "Spec" with a
+number is a section of docs/reference/check-record/ledger-and-ci.md.
 A gate runs the declared steps of a checks file on one exact tree, in a private clone and a sandbox, and writes a signed record of the result;
 the first failed step stops the run and a fail is final. bin/qargi execs this module (no wrapper process stays between the caller and the gate,
 so a signal or a kill reaches the gate itself).
@@ -808,7 +808,7 @@ class Gate:
                 raise Stop('error', key, 'cannot fetch refs/check-record/2/%s from %s: %s' % (self.tree, self.remote, e))
             self.known = self.fetched.records
             for look, has in ((self.repo.gr.record_merges, 'a commit with more than one parent in its history (%s)'),
-                              (self.repo.gr.record_modes, 'an entry in its history with a file mode that git does not write (%s)')):
+                              (self.repo.gr.record_oddities, 'an entry in its history that git does not write (%s)')):
                 try:
                     found = look(self.fetched.tip) if self.fetched.tip else []
                 except CR.UsageError:          # a history that is cut is CI's to refuse

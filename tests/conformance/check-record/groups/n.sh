@@ -237,3 +237,144 @@ fcntl.flock(fd, fcntl.LOCK_UN)
   expect_file "$FX/released" "the release of the append lock (the run ended before it)"
   expect_file "$K1/0001.pass.json"
 }
+
+# LABEL WORD [OPTION...]: a run of S2, a key without a verdict
+n_appends_nothing() {
+  local label=$1 word=$2; shift 2
+  gate run --commit "$S2" --checks "$CHECKS" "$@"
+  [ "$RC $WORD" = "1 $word" ] || fail "$label: exit $RC, status word '${WORD:--}', wanted 1 $word (stderr: $(cr_tail "$ERR"))"
+  [ "$(cat "$L/check-record-2/HEAD")" = "$N_HEAD" ] || fail "$label: HEAD moved"
+  [ -z "$(find "$K2/" -name '*.json' -print -quit 2>/dev/null)" ] || fail "$label: a record was written"
+}
+n_link() { ln -s "$1" "$2" || fail "cannot make the link ${2##*/}"; }
+
+# beside a record of another tree that cannot be read (spec 9.2)
+fx_N10() {
+  local bad how
+  n_k01
+  n_s2
+  N_HEAD=$(cat "$L/check-record-2/HEAD")
+  bad=$L/check-record-2/$TREE_B0/root/$(digest "$CHECKS")/none/0000.pending.json
+  mkdir -p "$(dirname "$bad")" || fail "cannot make the other key directory"
+  for how in 'another form' empty 'no permission' 'a link' 'a pipe' 'a directory'; do
+    case $how in
+      'another form') cp "$K1/0000.pending.json" "$bad" && rdamage envelope-space "$bad" ;;
+      empty) : > "$bad" ;;
+      'no permission') cp "$K1/0000.pending.json" "$bad" && chmod 000 "$bad" ;;
+      'a link') ln -s "$FX/nothing" "$bad" ;;
+      'a pipe') mkfifo "$bad" ;;
+      *) mkdir "$bad" ;;
+    esac || fail "cannot make $how"
+    n_appends_nothing "$how" invalid
+    gate run --commit "$S1" --checks "$CHECKS"
+    expect_status 0 pass
+    [ -e "$bad" ] || [ -L "$bad" ] || fail "$how: the record that cannot be read was removed"
+    rm -f "$bad" 2>/dev/null || rmdir "$bad" || fail "cannot undo $how"
+  done
+  gate run --commit "$S2" --checks "$CHECKS"
+  expect_status 0 pass
+  n_chain "$L" 4 tree
+}
+
+# beside a directory of another tree that cannot be listed, or a link to nothing (spec 9.2)
+fx_N11() {
+  local top other d at
+  n_k01
+  n_s2
+  N_HEAD=$(cat "$L/check-record-2/HEAD")
+  top=$L/check-record-2; d=$(digest "$CHECKS"); other=$top/$TREE_B0
+  mkdir -p "$other/root/$d/none" || fail "cannot make the other key directory"
+  for at in "$other" "$other/root" "$other/root/$d" "$other/root/$d/none"; do
+    chmod 000 "$at"
+    n_appends_nothing "no permission on $(n_rel "$at")" error
+    chmod 755 "$at"
+  done
+  rmdir "$other/root/$d/none"
+  for at in "$other/root/$d/none" "$other/root/$d/.env" "$other/root/notes" "$other/notes" "$top/notes"; do
+    n_link "$FX/nothing" "$at"
+    n_appends_nothing "a link to nothing at $(n_rel "$at")" error
+    rm "$at"
+  done
+  mkdir "$other/root/$d/none"
+  for at in "$top" "$other" "$other/root" "$other/root/$d/none"; do n_link "$FX/nothing" "$at/.x"; done
+  n_link "$FX/nothing" "$other/root/$d/none/x"
+  gate run --commit "$S2" --checks "$CHECKS"
+  expect_status 0 pass
+  n_chain "$L" 4 tree
+}
+
+# a directory of the same tree is a link, or cannot be listed (spec 9.4)
+fx_N12() {
+  local at tdir s
+  n_k01
+  n_s2
+  mkremote || fail "mkremote failed"
+  s=$(mkc "$REPO" "$B0" 'another tree' 'another.txt=another\n') || fail "cannot make the commit"
+  gate run --commit "$s" --checks "$CHECKS"   # HEAD names a record that no link hides
+  expect_status 0 pass
+  N_HEAD=$(cat "$L/check-record-2/HEAD")
+  tdir=$L/check-record-2/$TREE_S1
+  for at in "$tdir" "$tdir/$B0" "$(dirname "$K1")" "$K1"; do
+    mv "$at" "$FX/aside" || fail "cannot move $(n_rel "$at")"
+    n_link "$FX/aside" "$at"
+    n_appends_nothing "a link at $(n_rel "$at")" error
+    n_appends_nothing "a link at $(n_rel "$at"), with a remote" error --remote "$REM"
+    gate run --commit "$S1" --checks "$CHECKS"
+    expect_status 0 pass
+    rm "$at" && mv "$FX/aside" "$at" || fail "cannot bring the directory back"
+  done
+  chmod 000 "$tdir/$B0"
+  n_appends_nothing "no permission on $(n_rel "$tdir/$B0")" error
+  chmod 755 "$tdir/$B0"
+  [ -z "$(cr_git -C "$REM" for-each-ref refs/check-record/)" ] || fail "records were pushed"
+  gate run --commit "$S2" --checks "$CHECKS"
+  expect_status 0 pass
+  n_chain "$L" 6
+}
+
+# the same look before the interrupted fail of a dead run (spec 6.1, step 7; 9.4)
+fx_N13() {
+  local other
+  mkfixrepo
+  mkchecks 'a true\n'
+  n_s2
+  K1=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
+  gate run --commit "$S2" --checks "$CHECKS"
+  expect_status 0 pass
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+  rm "$K1/0001.pass.json" && printf '2 %s %s\n' "$(rhash "$K1/0000.pending.json")" "$(n_rel "$K1/0000.pending.json")" > "$L/check-record-2/HEAD" ||
+    fail "cannot make the dead run"
+  other=$L/check-record-2/$TREE_S1/$P2
+  mv "$other" "$FX/aside" || fail "cannot move the directory"
+  n_link "$FX/aside" "$other"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 1 error
+  n_records_are "$K1" 0000.pending.json
+  rm "$other" && mv "$FX/aside" "$other" || fail "cannot bring the directory back"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 1 fail
+  n_records_are "$K1" 0000.pending.json 0001.fail.json
+  expect_eq "$(rget "$K1/0001.fail.json" /reason)" interrupted "/reason"
+  n_chain "$L" 4 tree
+}
+
+# a link at check-record-2 or above it (spec 9.4)
+fx_N14() {
+  local at
+  mkfixrepo
+  mkchecks 'a true\n'
+  mkdir "$FX/one" "$FX/two" "$L2" "$FX/l3" || fail "cannot make the directories"
+  n_link "$FX/one" "$L"; n_link "$FX/two" "$L2/check-record-2"
+  n_link "$FX/nothing" "$FX/l3/check-record-2"; n_link "$FX/nothing" "$FX/l4"
+  for at in "$L" "$L2"; do
+    gate run --commit "$S1" --checks "$CHECKS" --ledger "$at"
+    expect_status 0 pass
+    [ -n "$(find -L "$at" -name 0001.pass.json)" ] || fail "no pass record in $at"
+  done
+  for at in "$FX/l3" "$FX/l4"; do
+    gate run --commit "$S1" --checks "$CHECKS" --ledger "$at"
+    expect_status 1 error
+    expect_no_file "$FX/nothing" "what the link names"
+  done
+}

@@ -1307,3 +1307,90 @@ fx_O52() {
     esac
   done
 }
+
+# a fail whose push did not happen is pushed by the next run of its key, which writes no record (spec 6.1, step 15; 9.3)
+fx_O53() {
+  local d k
+  o_setup
+  printf '#!/bin/sh\nexit 1\n' > "$REM/hooks/pre-receive" && chmod 755 "$REM/hooks/pre-receive" || fail "cannot install the hook"
+  mkchecks 'a false\n'; d=$(digest "$CHECKS")
+  k=$(keydir "$TREE_S1" "$B0" "$d" none)
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 1 fail
+  [ -z "$(o_tip "$TREE_S1")" ] || fail "rem.git holds a record ref although it rejects every push"
+  rm "$REM/hooks/pre-receive"
+  snap_ledger
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 1 fail
+  expect_ledger_unchanged
+  o_expect_mirror "$TREE_S1" "$B0/$d/none/$PA" "$k" 0000.pending.json 0001.fail.json
+}
+
+# nothing is pushed, and stderr says so, while a record of the tree is out of sight or cannot be read (spec 9.3). The key that is run has its fail,
+# so no record is written and no other rule stops the run.
+fx_O54() {
+  local d d2 k k2 p2 s2 at what tdir
+  local fails=$W/checks-fail passes=$W/checks-pass
+  o_setup
+  mkchecks 'a false\n' "$fails"; mkchecks 'a true\n' "$passes"
+  d=$(digest "$fails"); d2=$(digest "$passes")
+  p2=$(mkc "$REPO" "$B0" 'another base' 'other.txt=other\n') && s2=$(mkct "$REPO" "$TREE_S1" 'on another base' "$p2") || fail "cannot make the commits"
+  k=$(keydir "$TREE_S1" "$B0" "$d" none); k2=$(keydir "$TREE_S1" "$p2" "$d2" none); tdir=$L/check-record-2/$TREE_S1
+  gate run --commit "$S1" --checks "$fails"
+  expect_status 1 fail
+  gate run --commit "$s2" --checks "$passes"
+  expect_status 0 pass
+  for what in base digest env list form mode pipe directory; do
+    case $what in
+      base) at=$tdir/$p2 ;;
+      digest) at=$tdir/$p2/$d2 ;;
+      env|list) at=$k2 ;;
+      *) at=$k2/0001.pass.json ;;
+    esac
+    case $what in
+      list|mode) chmod 000 "$at" ;;
+      form) cp -p "$at" "$FX/aside" && rdamage envelope-space "$at" ;;
+      pipe) mv "$at" "$FX/aside" && mkfifo "$at" ;;
+      directory) mv "$at" "$FX/aside" && mkdir "$at" ;;
+      *) mv "$at" "$FX/aside" && ln -s "$FX/aside" "$at" ;;
+    esac || fail "cannot make the case $what"
+    gate run --commit "$S1" --checks "$fails" --remote "$REM"
+    [ "$RC $WORD" = '1 fail' ] || fail "$what: exit $RC, status word '${WORD:--}', wanted 1 fail (stderr: $(cr_tail "$ERR"))"
+    [ -z "$(o_tip "$TREE_S1")" ] || fail "$what: records were pushed without what lies at ${at#"$tdir"/}"
+    [ -s "$ERR" ] || fail "$what: stderr does not say that nothing was pushed"
+    case $what in
+      list) chmod 755 "$at" ;;
+      mode) chmod 644 "$at" ;;
+      directory) rmdir "$at" && mv "$FX/aside" "$at" ;;
+      *) rm "$at" && mv "$FX/aside" "$at" ;;
+    esac || fail "cannot undo the case $what"
+  done
+  gate run --commit "$S1" --checks "$fails" --remote "$REM"
+  expect_status 1 fail
+  o_expect_mirror "$TREE_S1" "$B0/$d/none/$PA" "$k" 0000.pending.json 0001.fail.json
+  o_expect_mirror "$TREE_S1" "$p2/$d2/none/$PA" "$k2" 0000.pending.json 0001.pass.json
+}
+
+# a record of the key that the run read is gone at the push (spec 9.3). The step takes it away, so the run has no sandbox. A push before the step is allowed.
+fx_O55() {
+  local oid p k
+  fx_unsandboxed
+  nohook
+  o_setup
+  oid=$(cr_git -C "$REPO" rev-parse "$S1:s1.txt") || fail "no blob s1.txt in S1"
+  p=$REPO/.git/objects/${oid:0:2}/${oid:2}
+  cp -p "$p" "$FX/o-saved" || fail "cannot keep the blob"
+  o_drop_blob
+  mkchecks "a rm '$L'/check-record-2/*/*/*/none/0001.aborted.json\n"
+  k=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none)
+  gate run --commit "$S1" --checks "$CHECKS" --sandbox none
+  expect_status 1 error
+  expect_file "$k/0001.aborted.json"
+  cp -p "$FX/o-saved" "$p" || fail "cannot restore the blob"
+  gate run --commit "$S1" --checks "$CHECKS" --sandbox none --remote "$REM"
+  [ "$RC" -le 1 ] || fail "exit $RC (stderr: $(cr_tail "$ERR"))"
+  expect_file "$k/0002.pending.json"
+  expect_no_file "$k/0001.aborted.json"
+  ! o_files "$TREE_S1" | grep -q '/0003\.' || fail "the end of the run was pushed although the record 0001 is gone"
+  [ -s "$ERR" ] || fail "stderr does not say that nothing was pushed"
+}

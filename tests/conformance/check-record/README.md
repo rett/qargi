@@ -2,7 +2,7 @@
 
 The fixtures of `check-record/2` (the exact-commit gate), run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; any other implementation can run the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
 
-**The specification is a draft of qargi's own and is not published.** It has two documents. The **statement document** describes one record: the file, its fields and its signature. The **ledger document** says how a run is made, how records are kept, and when a CI accepts a commit. "Spec" with a number is a section of the ledger document; the statement document is always named. When the suite and the text differ, the text is right.
+[The specification](../../../docs/reference/check-record/README.md) is qargi's own and has two documents. The **statement document**, [`statement.md`](../../../docs/reference/check-record/statement.md), describes one record: the file, its fields and its signature. The **ledger document**, [`ledger-and-ci.md`](../../../docs/reference/check-record/ledger-and-ci.md), says how a run is made, how records are kept, and when a CI accepts a commit. "Spec" with a number is a section of the ledger document; the statement document is always named. When the suite and the text differ, the text is right.
 
 A fixture has an id: a group letter, two digits, and sometimes a lower-case letter. `ERRATA.md` is the place for a change to how the suite reads the text, and `ERRATA.sha256` holds its sha256.
 
