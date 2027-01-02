@@ -651,6 +651,18 @@ run rgate "$T/LS7" --checks "$T/other" --remote "$SR"
 { [ "$RC" = 0 ] && [ "$(git -C "$SR" ls-tree -r --name-only "$(rtip "$SR")" | grep -c 'json$')" = 4 ]; } && ok "and that run pushes them" || { no "the records after the next run (rc=$RC)"; shown; }
 sig "$T/LS8" push run --commit "$S1" --remote "$SR"
 stopped "$T/LS8" 'pending pass' "the pass record is written, and a later run of the key goes by it. The records of this tree may not have been pushed to $SR" "run --remote, a signal during the push: the message leaves it open"
+# a killed run beside a link: its fail is final, so it is not written before it can be pushed
+DB=$T/dead.git; mkbare "$DB" || no "cannot make the bare remote"
+onref() { git -C "$DB" ls-tree -r --name-only "refs/check-record/2/$TREE_S1" | grep -c "$1[.]json$"; }
+run rgate "$T/LS14" --checks "$T/other" --remote "$DB"; { [ "$RC" = 0 ] && [ "$(onref pass)" = 1 ]; } || { no "(setup) a pass on the remote (rc=$RC)"; shown; }
+sig "$T/LS14" pending run --commit "$S1" --remote "$DB"
+lk=$(find "$T/LS14/check-record-2/$TREE_S1" -mindepth 1 -maxdepth 1 -type d | head -n 1)/$(printf 'f%.0s' {1..64}); mkdir "$T/LS14.d"
+have=$(recs_of "$T/LS14"); ln -s "$T/LS14.d" "$lk"; run rgate "$T/LS14" --checks "$T/pass" --remote "$DB"; unlink "$lk"
+{ [ "$RC" = 1 ] && word error && grep -qF "'$lk'" "$T/e" && [ "$(recs_of "$T/LS14")" = "$have" ] && [ "$(onref fail)" = 0 ]; } \
+  && ok "run --remote on the key of a killed run, beside a link: error, and the interrupted fail is not written" || { no "a killed run beside a link (rc=$RC)"; shown; }
+run rgate "$T/LS14" --checks "$T/pass" --remote "$DB"
+{ [ "$RC" = 1 ] && word fail && [ "$(onref fail)" = 1 ]; } && ok "without the link the same call writes the fail and pushes it" || { no "the killed run without the link (rc=$RC)"; shown; }
+
 g update-ref refs/heads/tgts "$S1"
 sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
 stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"

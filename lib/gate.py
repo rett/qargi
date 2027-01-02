@@ -749,6 +749,16 @@ class Gate:
             return False
         return True
 
+    def _look(self, then=None):
+        """Before the first record of a run with --remote: Stop for a directory of the ledger that the push cannot list. -> what THEN gives, or None."""
+        if self.remote is None:
+            return None
+        try:
+            self.ledger.walk(self.key.tree)
+            return then and then()
+        except OSError as e:
+            raise Stop('error', self.key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
+
     def _other_commit(self):
         """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the
         ledger, or None. A commit that the subject contains is no reason, as the one of a branch in its merge commit. A record that cannot be read
@@ -818,14 +828,9 @@ class Gate:
             return self._interrupted(res.last)
         if res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
-        if self.remote is not None:
-            try:
-                self.ledger.walk(key.tree)  # raises for what the push could not take along
-                why = self._other_commit() if self.guard is None else None
-            except OSError as e:
-                raise Stop('error', key, 'the records of the ledger cannot be looked at: %s. Nothing is run, recorded or pushed' % e)
-            if why:
-                raise Stop('refused', key, why)
+        why = self._look(self._other_commit if self.remote is not None and self.guard is None else None)
+        if why:
+            raise Stop('refused', key, why)
         last = max(res.records, key=lambda r: r.seq) if res.records else None
         seq, prev = (0, None) if last is None else (last.seq + 1, last.sha)
         self.before = {r.name for r in res.records}
@@ -1042,6 +1047,7 @@ class Gate:
         if pending_rec.obj['runner']['signer'] != self.signer.principal:
             raise Stop('fail', self.key, 'the key holds a dead pending record of %s: it counts as a fail; its interrupted fail is that '
                                          'signer\'s to write' % pending_rec.obj['runner']['signer'])
+        self._look()  # a fail that the push cannot take along would be final and stay off the remote
         obj = CR.interrupted_record(pending_rec.obj, pending_rec.sha, CR.stamp(), host=self.host, tool=self.tool)
         try:
             with SIGNALS.held():
