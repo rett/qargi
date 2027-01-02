@@ -11,10 +11,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   1. With the qargi you have now, gate and land the removal of `.check-record`.
   2. Upgrade qargi, and change the CI job to the one on that page. `verify-record.py ci` now also needs `--record-ref` and `--old-record-ref`, the ids of the two record refs on the server or `none`. If these files are in the guarded branch, change them in the commit of step 1, because no commit between 1 and 3 is accepted.
   3. Land a commit that adds `.check-record` again, with the line `qargi gate key` prints now. The owner signs that commit; it cannot be gated.
-  - Then rebase the open branches that began before step 3: `qargi gate run` stops on a commit whose parent has the old trust set or none.
-  - Content that has an old record, also a pass, is refused on the same base and env. Change the content or the base.
-  - Keep `check-record-1` beside the new ledger wherever you copy or move it: it holds the old fails.
-  - Scripts find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
+- **Action for open branches, after that:** rebase those that began before step 3: `qargi gate run` stops on a commit whose parent has the old trust set or none.
+- **Action for content with an old `qargi gate` record:** such content, also a pass, is refused on the same base and env. Change the content or the base.
+- **Action for everyone who copies or moves the ledger of `qargi gate`:** keep `check-record-1` beside the new ledger wherever you copy or move it: it holds the old fails.
+- **Action for scripts that read the records of `qargi gate`:** they find one file for each record and no `.sig`, in `LEDGER/check-record-2/` and under `refs/check-record/2/TREE`. The status line starts with `check-record/2`.
 
 ### Changed
 - The records of `qargi gate` are in-toto statements in signed DSSE envelopes, so other tools can read them and check the signature. The gate also writes nothing while its ledger holds a record it cannot read, and its message names the file. `qargi try --verify-lines` prints five commands for the new form.
