@@ -750,7 +750,7 @@ print(subprocess.run(["git", "-C", repo, "hash-object", "-t", "tree", "-w", "--l
 git -C "$BRX" fetch -q "$BRG" "$tip"; mkodd() { env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$BRX" commit-tree "$@"; }
 git -C "$BRX" update-ref "$ref" "$(mkodd "$tip^{tree}" -p "$(mkodd "$oddt" -m odd)" -m good)"
 run gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRX"
-{ [ "$RC" = 0 ] && word pass && grep -qF "has an entry in its history with a file mode that git does not write ('x' in the tree $oddt with the mode 100664): no pass of this tree is accepted by CI" "$T/e"; } \
+{ [ "$RC" = 0 ] && word pass && grep -qF "has an entry in its history that git does not write ('x' in the tree $oddt with the mode 100664): no pass of this tree is accepted by CI" "$T/e"; } \
   && ok "an unusual file mode in an older commit of the record ref is named on standard error" || { no "a mode in the record ref (rc=$RC)"; shown; }
 
 GIT_INDEX_FILE=$mi g read-tree "$S1"

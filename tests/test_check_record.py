@@ -792,6 +792,54 @@ class TrustSet(unittest.TestCase):
                         else:
                             read().close()
 
+    def test_a_link_in_a_trust_directory_is_refused(self):
+        for name in C.TRUST_FILES:
+            d = os.path.join(self.w.tmp, 'link-' + name)
+            for n, data in self.w.trust_files.items():
+                write(os.path.join(d, n + '.real' * (n == name)), data)
+            os.symlink(name + '.real', os.path.join(d, name))
+            with self.subTest(name), self.assertRaisesRegex(C.TrustError, name + ' is a symbolic link'):
+                C.Trust.from_dir(d)
+        os.symlink(self.w.tmp, os.path.join(self.w.tmp, 'whole'))
+        for n, data in self.w.trust_files.items():
+            write(os.path.join(self.w.tmp, 'plain', n), data)
+        C.Trust.from_dir(os.path.join(self.w.tmp, 'whole', 'plain')).close()
+
+    def test_a_commit_that_git_shows_as_another(self):
+        """The reference verifier refuses each of these as the target and as the commit too."""
+        blob = {n: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for n, d in self.w.trust_files.items()}
+        plain = [(b'100644', n, blob[n]) for n in sorted(blob)]
+
+        def tree(entries):
+            return git(self.w.repo, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally',
+                       data=b''.join(m + b' ' + n.encode() + b'\0' + bytes.fromhex(o) for m, n, o in entries))
+        twice, x = ' has the name %s twice', (b'100644', 'x', blob['envs'])
+        cases = [('plain', [(b'40000', '.check-record', tree(plain))], None), ('040000', [(b'040000', '.check-record', tree(plain))], None),
+                 ('100755', [(b'40000', '.check-record', tree([(b'100755',) + e[1:] for e in plain]))], None),
+                 ('40755', [(b'40755', '.check-record', tree(plain))], 'is not a directory'),
+                 ('the directory twice', [(b'40000', '.check-record', tree(plain))] * 2, twice % "'.check-record'"),
+                 ('another name twice', [(b'40000', '.check-record', tree(plain)), x, x], twice % "'x'"), ('no set, a name twice', [x, x], twice % "'x'")]
+        for i, (_, name, oid) in enumerate(plain):
+            for mode in (b'100664', b'100600', b'0100644', b'120000'):
+                cases.append(('%s %s' % (name, mode), [(b'40000', '.check-record', tree(plain[:i] + [(mode, name, oid)] + plain[i + 1:]))], 'is not a regular file'))
+            cases.append((name + ' twice', [(b'40000', '.check-record', tree(plain[:i + 1] + plain[i:]))], twice % ("'%s'" % name)))
+        for what, root, why in cases:
+            rev = git(self.w.repo, 'commit-tree', tree(root), '-p', self.w.b0, '-m', what)
+            on = git(self.w.repo, 'commit-tree', self.w.tree_of(self.w.s1), '-p', rev, '-m', 'on ' + what)
+            with self.subTest(what):
+                if why is None:
+                    self.w.git.trust(rev).close()
+                    self.assertIsNone(self.w.git.broken_trust(rev))
+                else:
+                    with self.assertRaises(C.TrustError) as e:
+                        self.w.git.trust(rev)
+                    self.assertIn(why, str(e.exception))
+                    self.assertIn(why, self.w.git.broken_trust(rev))
+                for commit, target, item in ((on, rev, 'item 1: '), (rev, self.w.b0, 'item 11: ')):
+                    rc, out, err = verifier('ci', '--repo', self.w.repo, '--commit', commit, '--target', target, '--digest', '0' * 64, '--env', 'none',
+                                            '--require-objects', '--record-ref', 'none', '--old-record-ref', 'none')
+                    self.assertEqual((rc, item in out + err), (1, why is not None), out + err)
+
     def test_invalid(self):
         f = self.w.trust_files
         line_a = self.w.signer[A].signers_line()
@@ -1852,6 +1900,52 @@ class CiAcceptance(unittest.TestCase):
                 for trees in ((self.raw_tree(other, {was: mode}), plain), (plain, self.raw_tree(other, {was: mode}))):
                     ref(1, *trees)
                     self.w.ci_both(self.w.s1, key.digest, accepted=fine, verdict='pass', says=[] if fine else ['item 12', 'with the mode ' + mode.decode()])
+
+    def test_a_tree_with_one_name_twice_rejects(self):
+        """git reads the last one; another reader can take the first."""
+        key, _ = self.w.run('pass')
+        put = {p: git(self.w.repo, 'hash-object', '-w', '--stdin', data=d) for p, d in self.files(A, key).items()}
+        rec = next(p for p in put if p.endswith('0001.pass.json'))
+        at, name = os.path.split(rec)
+        good, bad = self.raw_tree(put), git(self.w.repo, 'hash-object', '-w', '--stdin', data=b'x')
+
+        def tree(*entries):
+            return git(self.w.repo, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally',
+                       data=b''.join(m + b' ' + n.encode() + b'\0' + bytes.fromhex(o) for m, n, o in entries))
+
+        def up(oid, path):
+            for part in reversed(path.split('/')):
+                oid = tree((b'40000', part, oid))
+            return oid
+        files = [(b'100644', os.path.basename(p), o) for p, o in sorted(put.items())]
+        above, last = os.path.split(at)
+        twice = {'a file': up(tree(files[0], (b'100644', name, bad), *files[1:]), at),
+                 'a directory': up(tree(*((b'40000', last, tree(e)) for e in files)), above)}
+        other = (b'40000', 'b' * 40, git(self.w.repo, 'rev-parse', '%s:%s' % (good, self.w.b0)))
+        for what, odd in twice.items():
+            for trees in ((odd,), (odd, good), (good, odd, good)):
+                with self.subTest(what, n=len(trees)):
+                    tip = None
+                    for t in trees:
+                        tip = git(self.w.repo, 'commit-tree', t, '-m', 'raw', *(['-p', tip] if tip else []))
+                    git(self.w.repo, 'update-ref', 'refs/check-record/2/%s' % self.tree, tip)
+                    self.w.ci_both(self.w.s1, key.digest, accepted=False, says=['item 8'])
+        git(self.w.repo, 'update-ref', 'refs/check-record/2/%s' % self.tree, git(self.w.repo, 'commit-tree', good, '-m', 'raw'))
+        for t, fine in ((tree(other), True), (tree(other, other), False)):
+            with self.subTest('a ref of version 1', fine=fine):
+                git(self.w.repo, 'update-ref', 'refs/check-record/1/%s' % self.tree, git(self.w.repo, 'commit-tree', t, '-m', 'raw'))
+                self.w.ci_both(self.w.s1, key.digest, accepted=fine, verdict='pass', says=[] if fine else ['item 12', ' twice'])
+
+    def test_a_submodule_entry_alone_at_a_record_path_comes_first(self):
+        key, _ = self.w.run('pass')
+        good = self.files(A, key)
+        rec = next(p for p in good if p.endswith('0001.pass.json'))
+        for path, fine in ((rec, False), (rec.replace('/none/', '/zzz/'), False), ('elsewhere', True)):
+            with self.subTest(path):
+                git(self.w.repo, 'update-ref', '-d', 'refs/check-record/2/%s' % self.tree)
+                self.w.push(self.tree, {path: ('160000', b'x')})
+                self.w.push(self.tree, good)
+                self.w.ci_both(self.w.s1, key.digest, accepted=fine, says=[] if fine else ['item 8: the record ref has no first root'])
 
     def test_an_entry_with_the_all_zero_id_rejects(self):
         """A decision, not a repository that cannot be read."""
