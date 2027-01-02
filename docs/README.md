@@ -61,5 +61,5 @@ The task-oriented guides are on the documentation site, <https://qargi.rettware.
 - A check of one feature's task plan before anything is dispatched: [run plan](reference/run-plan.md).
 - A history of whole-suite runs and review reports, with what the runs cost: [history](reference/history.md).
 - One first-in, first-out queue for whole-suite runs on a host: [suite queue](reference/suite-queue.md).
-- Signed records of the checks run on one exact tree: [the exact-tree gate](flow/gate.md).
+- Signed records of the checks run on one exact tree: [the exact-tree gate](flow/gate.md), and the [specification of the records](reference/check-record/README.md).
 - What agents need beyond a plain checkout, from the need to a closed record: [capabilities on demand](skills-tools-and-memory/finding-tools.md#capabilities-on-demand).

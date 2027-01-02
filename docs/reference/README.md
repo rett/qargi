@@ -14,6 +14,7 @@
 - [The stored plan record](plan-record.md) documents `STATE/plans/TOKEN.json` (schema `qargi.plan/0`, a draft): what a verb keeps of the plan it printed a token for, the kind of each value, the binding to `input_sha256`, and `qargi plan show TOKEN [--json]` with its refusals.
 - [Lead seat v1](lead-seat.md) is the contract of the lead handoff seat, written before the code: numbered rules with their refusals, the records, the handoff steps and the open points. The seat is not built.
 - [What a managed lead reads, writes and must not reach](managed-lead-paths.md) documents `qargi paths` (the document of the kind `qargi-paths`: the roots, every path qargi reads or writes with its access and its writers, the programs, the network entry and the forbidden list, seated and unseated) and `qargi doctor --managed`, which checks in a sandbox that nothing of the forbidden list can be reached, with the check of lead-seat R101 each id makes.
+- [Check records](check-record/README.md) is the specification of `check-record/v2`, the signed records of `qargi gate`: what a record is, [the statement](check-record/statement.md), and [runs, ledger and CI](check-record/ledger-and-ci.md)
 
 ## Planning reports and declarations
 
