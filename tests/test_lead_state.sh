@@ -650,6 +650,7 @@ for at in tree base digest env; do
   old_stops "a link to nothing beside the $at directory" "$v-l" 'is a symbolic link' "ln -s nowhere '$v-l'"
   [ "$(id -u)" = 0 ] || old_stops "the $at directory cannot be listed" "$v" 'cannot be listed (Permission denied)' "chmod 000 '$v'"
 done
+for e in .hid lock append.lock; do old_stops "a link to nothing in the place of the env $e" "${LDIR%/*}/$e" 'is a symbolic link' "ln -s nowhere '${LDIR%/*}/$e'"; done
 old_stops "the ledger is a link" "${LDIR%/*/*/*/*}" 'is a symbolic link' 'mv check-records/check-record-2 real; ln -s ../real check-records/check-record-2'
 for f in "$LEDGER_REC" check-records/check-record-2/HEAD; do
   old_stops "${f##*/} is a link" "$f" 'is a symbolic link' "mv '$f' real; ln -s \"\$PWD/real\" '$f'"

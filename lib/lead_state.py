@@ -928,6 +928,8 @@ class Export:
             if p in by_path:                   # a log no record names is no part of the ledger: it would leave a verifying ledger out whole
                 self.left_out(by_path[p], strays[by_path[p]])
                 return True
+            if level == 3 and os.path.islink(p):  # in the place of an env, whatever its name; os.walk takes a link to nothing for a file
+                return False
             return (n.startswith(".") and not (is_dir and level == 3)) or (not is_dir and n in LEDGER_LOCKS)
         top = os.path.join(state, "check-records")
         self.add_ledger(os.path.join(top, "check-record-2"), LEDGER_TOP, "what qargi gate recorded there, a fail too, would be unknown on the new seat",
